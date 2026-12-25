@@ -1085,3 +1085,23 @@ test('автоматическая большая карта уменьшает�
     assert.equal(g.map.length,chosen?37:19)
   }
 })
+
+test('случайная карта: одинаковые участки не соседи, числа разбросаны',()=>{
+  const near=(a,b)=>Math.max(Math.abs(a.q-b.q),Math.abs(a.r-b.r),Math.abs(a.q+a.r-b.q-b.r))===1
+  const seen=new Set()
+  let twins=0,repeats=0
+  for(const radius of [2,3])for(let k=0;k<60;k++){
+    const {map}=defaultBoard(islands(radius))
+    seen.add(map.map(t=>t.type+':'+t.number).join())
+    map.forEach((a,i)=>map.slice(i+1).forEach(b=>{
+      if(!near(a,b))return
+      assert.notEqual(a.type,b.type)
+      assert(![a,b].every(t=>t.number===6||t.number===8))
+      if(a.number===b.number)twins++
+    }))
+    for(let type=0;type<5;type++){const n=map.filter(t=>t.type===type).map(t=>t.number);repeats+=n.length-new Set(n).size}
+  }
+  assert.equal(seen.size,120)
+  assert.equal(twins,0)
+  assert.equal(repeats,0)
+})

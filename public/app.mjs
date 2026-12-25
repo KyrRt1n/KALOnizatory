@@ -111,8 +111,9 @@ function lobby(){
   const seats=g.players.map((p,i)=>`<div class="seat" ${paint(colors[i])}><span>${esc(p.name)}</span><small>${i===me?'ты':p.bot?'бот':p.online?'подключён':'нет связи'}</small>${state.host&&i?`<button data-do="remove-${i}" aria-label="Убрать: ${esc(p.name)}">×</button>`:''}</div>`).join('')
   const maps=(state.maps||[]).map((file,i)=>{const name=file.replace(/\.kal$/i,'');return btn('open-'+i,esc(name),own&&(g.title===name)?'dark':'')}).join('')
   const map=state.host?`<div class="two">${btn('map-small','Случайная',!big&&!own?'dark':'')}${btn('map-big','Случайная большая',big&&!own?'dark':'')}${maps}</div>
+    <div class="stack">${btn('upload','Загрузить карту из файла',own&&!(state.maps||[]).some(f=>f.replace(/\.kal$/i,'')===g.title)?'dark':'')}</div>
     ${own?`<p class="hint"><b>${esc(g.title)}</b>. ${esc(g.description)}</p>`:`<p class="hint">Нажми ещё раз, чтобы перемешать. <button class="link" data-do="save">Сохранить эту карту</button></p>`}
-    <p class="hint">Свои карты лежат в папке maps рядом с игрой, файлы .kal.</p>`:`<p>${esc(own?g.title+'. '+g.description:big?'Случайная большая':'Случайная')}</p>`
+    <p class="hint">Подойдёт файл .kal. Если положить его в папку maps рядом с игрой, карта останется в этом списке.</p>`:`<p>${esc(own?g.title+'. '+g.description:big?'Случайная большая':'Случайная')}</p>`
   return `<h1>Настройки партии</h1><h2>За столом ${n} из 6</h2>${seats}${n<6?`<div class="seat empty"><span>Ждём ещё игроков</span></div>`:''}${state.host&&n<6?`<div class="stack">${btn('bot','Добавить бота')}</div>`:''}
     ${state.host?links():''}<h2>Правила</h2>${settingsView()}<h2>Карта</h2>${map}
     <div class="launch">${state.host?btn('start',n<2?'Нужен ещё хотя бы один игрок':'Начать партию','main',n<2):'Ждём, когда ведущий начнёт партию'}</div>`
@@ -474,6 +475,22 @@ function chooseSpot(id){
   if(kind==='tile')return send('robber',{tile:+index})
   send('build',{kind,index:+index})
 }
+// Notepad may save Russian text in the old Windows encoding.
+async function readMap(file){
+  if(!file)return
+  if(file.size>16000)return toast('Это не похоже на карту: файл слишком большой')
+  const bytes=await file.arrayBuffer()
+  let text
+  try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{text=new TextDecoder('windows-1251').decode(bytes)}
+  if(await send('load',{text}))toastInfo('Карта загружена: '+g.title)
+}
+let chooser=null
+function upload(){
+  // Lives outside the lobby, which is redrawn while the file window is open.
+  chooser=Object.assign(document.createElement('input'),{type:'file',accept:'.kal,.txt'})
+  chooser.onchange=()=>readMap(chooser.files[0]).catch(()=>toast('Не получилось прочитать файл'))
+  chooser.click()
+}
 async function perform(action,el){
   const [verb,a,b,c,d]=action.split('-')
   const enter=()=>{const name=$('#nick').value.trim();if(!name){$('#nick').focus();toast('Сначала напиши имя');return null}memory.set('name',name);return name}
@@ -481,6 +498,7 @@ async function perform(action,el){
   if(verb==='join'){const name=enter();return name&&send('join',{name})}
   if(verb==='claim'||verb==='auto'||verb==='remove'||verb==='steal')return send(verb,{id:+a,...(verb==='remove'?{name:g.players[a].name}:{})})
   if(verb==='map')return send('random',{big:a==='big'})
+  if(verb==='upload')return upload()
   if(verb==='open')return send('open',{file:state.maps[a]})
   if(verb==='set')return send('settings',{name:a,value:+b})
   if(verb==='copy'){

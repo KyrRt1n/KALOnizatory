@@ -63,7 +63,7 @@ export function parseMap(text) {
   if (typeof text!=='string' || text.length>8192) throw new Error('Нужен небольшой текстовый файл карты')
   const lines=text.replace(/^\uFEFF/,'').trim().split(/\r\n?|\n/).map(s=>s.trim()).filter(Boolean)
   const [title,description]=lines
-  if(!title||!description||title.length>60 || description.length>400) throw new Error('До 60 знаков в названии и до 400 в описании')
+  if(!title||!description||title.length>60 || description.length>400) throw new Error('Это не похоже на карту. Первые две строки: название до 60 знаков и описание до 400')
   if (/[<>\u0000-\u001F\u202A-\u202E\u2066-\u2069\uFFFD]/.test(title+description)) throw new Error('Проверь кодировку UTF-8 и убери специальные символы из названия и описания')
   const radius=lines.length>8?3:2
   if(lines.length<7||lines.length>10)throw new Error('Нужны название, описание и 5 рядов карты (или 7 рядов для большой). Последней строкой можно указать порты.')

@@ -34,27 +34,56 @@ function shuffle(a){
   return a
 }
 const adjacent=(a,b)=>Math.max(Math.abs(a.q-b.q),Math.abs(a.r-b.r),Math.abs(a.q+a.r-b.q-b.r))===1
+const pairs=map=>map.flatMap((a,i)=>map.slice(i+1).flatMap((b,k)=>adjacent(a,b)?[[i,i+1+k]]:[]))
 
+// Random, then improved by swaps that do not make it worse. Stops at a flawless layout or keeps the best one found.
+function arrange(items,flaws){
+  let best=null,least=Infinity
+  for(let attempt=0;attempt<8&&least;attempt++){
+    const a=shuffle([...items])
+    let now=flaws(a)
+    for(let k=0;k<1500&&now;k++){
+      const i=Math.floor(Math.random()*a.length),j=Math.floor(Math.random()*a.length)
+      if(a[i]===a[j])continue
+      ;[a[i],a[j]]=[a[j],a[i]]
+      const next=flaws(a)
+      if(next<=now)now=next
+      else [a[i],a[j]]=[a[j],a[i]]
+    }
+    if(now<least){least=now;best=a}
+  }
+  return best
+}
+
+// Equal lands do not touch, so every crossroads has different resources around it.
 export function islands(radius=2){
   const amounts=radius===2?[4,3,4,3,4,1]:[8,6,8,6,8,1]
-  const types=shuffle(amounts.flatMap((n,type)=>Array(n).fill(type)))
   const map=[]
-  for(let r=-radius;r<=radius;r++)for(let q=-radius;q<=radius;q++)if(Math.abs(q+r)<=radius)map.push({q,r,type:types.pop(),number:null})
+  for(let r=-radius;r<=radius;r++)for(let q=-radius;q<=radius;q++)if(Math.abs(q+r)<=radius)map.push({q,r,type:0,number:null})
+  const near=pairs(map)
+  const types=arrange(amounts.flatMap((n,type)=>Array(n).fill(type)),a=>near.reduce((n,[i,j])=>n+(a[i]===a[j]),0))
+  map.forEach((t,i)=>t.type=types[i])
   return map
 }
 
-// Fill in missing number tokens. Two red numbers (6 and 8) never touch.
+// Fill in missing number tokens. Two red numbers (6 and 8) never touch. Equal numbers stay apart,
+// one resource does not collect the same number twice, and none gets only rare or only frequent ones.
 function number(map){
   if(map.every(t=>t.type===5||t.number))return
   const tokens=[2,3,3,4,4,5,5,6,6,8,8,9,9,10,10,11,11,12]
-  const land=map.filter(t=>t.type!==5)
-  const pool=land.map((_,i)=>tokens[i%18])
-  for(let attempt=0;attempt<5000;attempt++){
-    shuffle(pool)
-    land.forEach((t,i)=>t.number=pool[i])
-    const red=land.filter(t=>t.number===6||t.number===8)
-    if(red.every((a,i)=>red.slice(i+1).every(b=>!adjacent(a,b))))return
-  }
+  const land=map.filter(t=>t.type!==5),near=pairs(land),red=n=>n===6||n===8
+  const groups=[0,1,2,3,4].map(type=>land.flatMap((t,i)=>t.type===type?[i]:[])).filter(g=>g.length)
+  const pool=land.map((_,i)=>tokens[i%18]),average=pool.reduce((n,v)=>n+pips(v),0)/pool.length
+  const numbers=arrange(pool,a=>{
+    let n=0
+    for(const [i,j] of near)n+=red(a[i])&&red(a[j])?100:a[i]===a[j]?10:0
+    for(const g of groups){
+      n+=3*(g.length-new Set(g.map(i=>a[i])).size)
+      if(Math.abs(g.reduce((s,i)=>s+pips(a[i]),0)/g.length-average)>.8)n+=2
+    }
+    return n
+  })
+  land.forEach((t,i)=>t.number=numbers[i])
 }
 
 export function defaultBoard(map=islands()){
