@@ -1,3 +1,4 @@
+import {reachable} from './tunnel.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -39,7 +40,7 @@ function load(file){
 }
 
 // The host plays through a listener bound to this PC. Guests get a second listener, the only one the tunnel can reach.
-export async function run({dir=path.join(base,'saves'),port=Number(process.env.PORT)||43130,maps=path.join(base,'maps'),testing=false,second=1000}={}){
+export async function run({dir=path.join(base,'saves'),port=Number(process.env.PORT)||43130,maps=path.join(base,'maps'),testing=false,second=1000,autoOnline=false}={}){
   fs.mkdirSync(maps,{recursive:true})
   fs.mkdirSync(dir,{recursive:true})
   const file=path.join(dir,'table-v5.json')
@@ -103,8 +104,10 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
   }
   const alive=p=>p.bot||Date.now()-(online.get(p.key)||0)<OFFLINE
 
-  let leaving=null
+  let leaving=null,probe=null
   function disconnect(message='',delay=0){
+    probe?.abort()
+    probe=null
     const child=tunnel
     tunnel=null;link='';status=message
     // Guests still need the last answer through the tunnel when the room closes.
@@ -131,7 +134,16 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
       }
       buffer=(buffer+chunk).slice(-8192)
       address||=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i)?.[0]||''
-      if(address&&buffer.includes('Registered tunnel connection')){link=address;status='';changed()}
+      if(address&&!probe&&buffer.includes('Registered tunnel connection')){
+        probe=new AbortController()
+        status='Проверяем вход по ссылке…'
+        changed()
+        reachable(address,boot,probe.signal).then(ok=>{
+          if(tunnel!==child)return
+          if(!ok)return fail('Гостевой адрес недоступен. Проверь DNS и попробуй снова.')
+          link=address;status='';changed()
+        })
+      }
     }
     child.stderr.on('data',read)
     child.stdout.on('data',read)
@@ -151,6 +163,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
       const fresh=room(b.name)
       if(b.solo)for(const step of ['bot','bot','start'])act(fresh,0,{op:step})
       store(fresh)
+      if(autoOnline&&!b.solo&&!testing)connect()
     }
     if(op==='join'){
       check(!host&&!g.players.some(p=>p.key===key))
@@ -230,6 +243,10 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
         if(host&&!hostNames.includes(req.headers.host))return send(403,{})
         // Messengers like to append ?fbclid=… to links.
         const page=req.url.split('?')[0].replace(/^\/index\.html$/,'/')
+        if(!host&&req.method==='GET'&&page==='/ready'){
+          res.writeHead(204,{'X-Game-Instance':boot})
+          return res.end()
+        }
         if(req.method==='GET'&&files.has(page)){
           const f=files.get(page)
           res.setHeader('Content-Type',types[path.extname(f)]+'; charset=utf-8')
@@ -266,7 +283,9 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
   const hostNames=[loop,'localhost'].map(n=>n+':'+new URL(hostURL).port)
   wind()
   automate()
+  if(autoOnline&&g&&!testing)connect()
   return {hostURL,guestURL,file,close(){
+    probe?.abort()
     clearTimeout(timer)
     clearTimeout(alarm)
     tunnel?.kill()
@@ -277,7 +296,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
 }
 
 if(process.argv[1]&&fs.realpathSync(process.argv[1])===fs.realpathSync(fileURLToPath(import.meta.url))){
-  const app=await run().catch(e=>{
+  const app=await run({autoOnline:process.argv.includes('--online')}).catch(e=>{
     console.error(e.code==='EADDRINUSE'?'Порт занят. Если игра уже запущена, открой http://127.0.0.1:43130':e)
     process.exit(1)
   })
