@@ -1,4 +1,4 @@
-import {names,points,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
+import {names,points,graph,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
 import {terrain,pieces,bounds,icon,sprite,colors,resourceColors} from './art.mjs'
 import {play,unlock,mute} from './sound.mjs'
 
@@ -433,6 +433,16 @@ function difference(before,after){
   if(after.robber!==before.robber)out.add('robber')
   return out
 }
+// Next to somebody's buildings the robber asks for more.
+let shoutTimer=0
+function shout(){
+  const {vertices,centers}=graph(g.map),p=centers[g.robber]
+  if(!vertices.some((v,i)=>g.houses[i]&&v.tiles.includes(g.robber)))return
+  // Words fly out of the head to the left, up and to the right.
+  $('#shout').innerHTML=[[-38,-30,-14,24],[-6,-54,4,0],[34,-34,14,-24]].map(([x,y,turn,from],i)=>`<g transform="translate(${p.x-26+x} ${p.y+y}) rotate(${turn})"><text text-anchor="middle" style="--x:${from}px;animation-delay:${.15+i*.28}s">дай</text></g>`).join('')
+  clearTimeout(shoutTimer)
+  shoutTimer=setTimeout(()=>$('#shout').innerHTML='',2400)
+}
 // One action per update, so the newest log line tells what happened when the board does not.
 function hear(before,after){
   if(before.phase==='lobby'&&after.phase==='play'){if(after.turn===me)play('turn');return}
@@ -488,6 +498,7 @@ function apply(data){
   if(before&&g&&(before.turn!==g.turn||before.setup?.site!==g.setup?.site)){chosen='';if(before.turn!==g.turn)mode=null}
   if(data.key&&data.key!==key){key=data.key;memory.set('seat-'+invite,key)}
   if(before&&g)hear(before,g)
+  if(fresh.has('robber'))shout()
   const s=g?.stolen
   if(s&&before&&s.n!==before.stolen?.n&&s.type!==null)toastInfo(s.by===me?`Карта игрока ${g.players[s.from].name} теперь твоя: ${names[s.type].toLowerCase()}`:`${g.players[s.by].name} крадёт у тебя карту: ${names[s.type].toLowerCase()}`)
   render()

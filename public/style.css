@@ -221,6 +221,9 @@ dialog .bank{padding:14px 0 0}
 #toast.info{background:var(--ink)}
 
 @keyframes pop{from{transform:scale(0)}}
+#shout{pointer-events:none}
+#shout text{font:900 21px Rubik,"Segoe UI",sans-serif;fill:var(--sun);stroke:var(--ink);stroke-width:5px;paint-order:stroke;stroke-linejoin:round;animation:shout 1.5s cubic-bezier(.2,.8,.4,1) both;transform-box:fill-box;transform-origin:50% 100%}
+@keyframes shout{0%{opacity:0;transform:translate(var(--x),26px) scale(.2)}18%{opacity:1;transform:translate(0,0) scale(1.15)}30%,65%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-22px)}}
 @keyframes halo{50%{opacity:.45}}
 @keyframes lit{0%,40%,80%{opacity:1}20%,60%,100%{opacity:0}}
 @keyframes gain{0%{transform:translate(-50%,14px) scale(.4);opacity:0}12%,80%{transform:translate(-50%,0);opacity:1}100%{transform:translate(-50%,-6px);opacity:0}}
@@ -278,4 +281,4 @@ dialog .bank{padding:14px 0 0}
 @media(max-width:600px) and (max-height:700px){
   .card{height:54px}.hand.dev .card{height:44px}.make button{min-height:50px}
 }
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition:none!important}.card .gain{animation:none;opacity:1;transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition:none!important}.card .gain{animation:none;opacity:1;transform:translateX(-50%)}#shout text{animation:none}}
