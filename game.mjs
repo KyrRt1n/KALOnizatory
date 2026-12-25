@@ -1,191 +1,176 @@
-import {randomBytes,randomInt} from 'node:crypto'
+import {randomInt} from 'node:crypto'
 import {parseMap} from './public/geo.mjs'
-import {graph,rate,defaultBoard,build,points,afford,goal,names} from './public/rules.mjs'
-export const token=()=>randomBytes(18).toString('hex')
-export function check(ok,message='Недоступное действие'){if(!ok)throw new Error(message)}
+import {graph,defaultBoard,islands,build,afford,blocked,supply,spots,defaults,allowed} from './public/rules.mjs'
+import {check,token,log,pay,empty,total} from './util.mjs'
+import {roll,robberAction,trade,pruneOffers} from './economy.mjs'
+import {initCards,cardAction,refresh} from './cards.mjs'
+
+const botNames=['Мира','Мартин','Ян','Лада','Феликс','Кай','Рей']
 function player(name,bot=false){
-  check(typeof name==='string' && name.trim().length>0 && name.trim().length<=16 && !/[\x00-\x1F\u202A-\u202E]/.test(name),'Нужно имя от 1 до 16 знаков')
-  return {name:name.trim(),bot,key:token(),bag:[0,0,0,0,0]}
+  check(typeof name==='string'&&name.trim().length>0&&name.trim().length<=16&&!/[\x00-\x1F\u202A-\u202E\u2066-\u2069]/.test(name),'Нужно имя от 1 до 16 знаков')
+  return {name:name.trim(),bot,auto:false,key:token(),bag:empty(),dev:[],vp:0,knights:0,length:0}
 }
-export function room(name){
-  return {invite:token(),phase:'lobby',players:[player(name)],...defaultBoard(),log:[],turn:0,round:1,actions:0,offer:null,mustRoll:false,dice:[],yields:[],income:names.map(()=>0)}
+const fresh=()=>({
+  phase:'lobby',log:[],turn:0,first:0,round:1,serial:0,setup:null,mustRoll:false,dice:[],rollId:0,yields:[],shortage:[],bank:empty(),deck:[],
+  discards:[],moveRobber:false,victims:[],stolen:null,offers:[],played:false,freeRoads:0,army:null,longest:null,winner:null
+})
+export const room=name=>({invite:token(),custom:false,settings:{...defaults},players:[player(name)],...defaultBoard(),...fresh()})
+
+// More than four players need the larger island unless the host has loaded a map.
+function fitBoard(g){
+  if(!g.custom&&g.players.length>4&&g.map.length===19)Object.assign(g,defaultBoard(islands(3)))
 }
-function log(g,text){g.log.unshift(text);g.log.length=Math.min(g.log.length,35)}
 export function join(g,name,bot=false){
-  check(g.phase==='lobby' && g.players.length<6,'Приём игроков закрыт')
-  let p=player(name,bot)
-  check(!g.players.some(a=>a.name.toLowerCase()===p.name.toLowerCase()),'Имя занято')
+  check(g.phase==='lobby','Партия уже началась')
+  check(g.players.length<6,'Все шесть мест заняты')
+  const p=player(name,bot)
+  check(!g.players.some(a=>a.name.toLowerCase()===p.name.toLowerCase()),'Это имя уже занято')
   g.players.push(p)
+  fitBoard(g)
   return p.key
 }
-function beginTurn(g){
-  g.mustRoll=true
-  g.actions=0
-  g.income=names.map(()=>0)
-}
-function roll(g){
-  const {vertices}=graph(g.map)
-  g.dice=[randomInt(1,7),randomInt(1,7)]
-  g.yields=g.players.map(()=>names.map(()=>0))
-  g.houses.forEach((house,v)=>{
-    if(!house)return
-    for(const i of vertices[v].tiles){
-      const tile=g.map[i]
-      for(const face of g.dice){
-        if(face===tile.number)g.yields[house.owner][tile.type]+=house.light?2:1
-      }
-    }
-  })
-  g.yields.forEach((bag,id)=>bag.forEach((n,i)=>g.players[id].bag[i]+=n))
-  g.income=g.yields[g.turn]
-  g.mustRoll=false
-  g.actions=2
-  log(g,g.players[g.turn].name+' выбрасывает '+g.dice.join(' и '))
-}
+
 function start(g){
-  check(g.players.length>=2,'Нужно два участника или больше')
-  g.setup={step:0,site:null}
-  g.yields=g.players.map(()=>names.map(()=>0))
-  g.actions=1
-  g.phase='play'
-  log(g,'Выбор первого дома')
+  check(g.players.length>=2,'Нужно хотя бы два игрока')
+  Object.assign(g,fresh(),{phase:'play',setup:{step:0,site:null},bank:Array(5).fill(supply(g.players.length)),first:randomInt(g.players.length)})
+  g.turn=g.first
+  initCards(g)
+  log(g,-1,'Первым ходит '+g.players[g.turn].name)
+}
+function beginTurn(g){
+  Object.assign(g,{mustRoll:true,played:false,offers:[]})
+  g.serial++
+}
+function next(g){
+  g.turn=(g.turn+1)%g.players.length
+  if(g.turn===g.first)g.round++
+  beginTurn(g)
 }
 function place(g,id,b){
   const s=g.setup,n=g.players.length
-  check(id===g.turn && b.op==='build' && build(g,id,b.kind,b.index),'Выбери доступное место')
+  check(id===g.turn,'Сейчас выбирает другой игрок')
+  check(b.op==='build'&&build(g,id,b.kind,b.index),'Здесь строить нельзя')
   if(s.site===null){
     s.site=b.index
-    g.houses[b.index]={owner:id,light:false}
-    if(s.step>=n)for(const tile of graph(g.map).vertices[b.index].tiles)g.players[id].bag[g.map[tile].type]++
-    log(g,g.players[id].name+' выбирает дорогу')
-  }else{
+    g.houses[b.index]={owner:id,city:false}
+    if(s.step>=n){
+      const cards=empty()
+      for(const tile of graph(g.map).vertices[b.index].tiles)if(g.map[tile].type<5)cards[g.map[tile].type]++
+      pay(g.bank,g.players[id].bag,cards)
+    }
+    log(g,id,g.players[id].name+' основывает поселение')
+    return
+  }
+  g.roads[b.index]=id
+  s.site=null
+  s.step++
+  if(s.step===2*n){
+    g.setup=null
+    g.turn=g.first
+    beginTurn(g)
+  }else g.turn=(g.first+(s.step<n?s.step:2*n-1-s.step))%n
+}
+function construct(g,id,b){
+  const p=g.players[id],plan=build(g,id,b.kind,b.index)
+  check(plan,'Здесь строить нельзя')
+  check(afford(p,plan.cost),'Не хватает ресурсов')
+  pay(p.bag,g.bank,plan.cost)
+  if(plan.type==='road'){
     g.roads[b.index]=id
-    s.site=null
-    if(++s.step===2*n){
-      g.setup=null;g.turn=0;beginTurn(g)
-    }else{
-      g.turn=s.step<n?s.step:2*n-1-s.step
-      log(g,g.players[g.turn].name+' выбирает дом')
-    }
+    if(g.freeRoads&&(--g.freeRoads)&&!spots(g,id,'road').length)g.freeRoads=0
+  }else g.houses[b.index]={owner:id,city:plan.type==='city'}
+  log(g,id,p.name+{road:' строит дорогу',house:' строит поселение',city:' строит город'}[plan.type])
+}
+
+function lobby(g,id,b){
+  check(id===0,'Это может сделать только ведущий')
+  if(b.op==='random')return Object.assign(g,defaultBoard(islands(b.big?3:2)),{custom:b.big===g.players.length>4?false:'size'})
+  if(b.op==='load'){
+    let board
+    try{board=parseMap(b.text)}catch(e){check(false,e.message)}
+    return Object.assign(g,defaultBoard(board.map),board,{custom:'file'})
   }
+  if(b.op==='settings'){
+    check(allowed(b.name,b.value),'Такое значение не подходит')
+    g.settings[b.name]=b.value
+    return
+  }
+  if(b.op==='start')return start(g)
+  if(b.op==='bot')return join(g,botNames.find(n=>!g.players.some(a=>a.name.toLowerCase()===n.toLowerCase())),true)
+  check(b.op==='remove'&&Number.isInteger(b.id)&&b.id>0&&g.players[b.id])
+  g.players.splice(b.id,1)
 }
-function next(g){
-  g.offer=null
-  g.turn=(g.turn+1)%g.players.length
-  if(!g.turn)g.round++
-  beginTurn(g)
-}
+
 export function act(g,id,b){
-  const p=g.players[id]
-  check(p)
-  if(b.op==='again' && id===0 && g.phase==='end'){
-    const players=g.players.map(p=>({...p,bag:[0,0,0,0,0]}))
-    const {map,title,description,ports,invite}=g
-    Object.assign(g,room(p.name),{players,invite,map,title,description,ports})
-    return
+  check(g.players[id])
+  if(g.phase==='lobby')return lobby(g,id,b)
+  if(g.phase==='end'){
+    check(b.op==='again'&&id===0,'Партия закончена')
+    const board=g.custom==='file'?defaultBoard(g.map):defaultBoard(islands(g.map.length===19?2:3))
+    if(g.custom==='file')Object.assign(board,{ports:g.ports,title:g.title,description:g.description})
+    for(const p of g.players)Object.assign(p,{bag:empty(),dev:[],vp:0,knights:0,length:0,auto:false})
+    return Object.assign(g,board,fresh())
   }
-  if(g.phase==='lobby'){
-    check(id===0)
-    if(b.op==='random'){Object.assign(g,defaultBoard());return}
-    if(b.op==='load'){
-      check(typeof b.text==='string','Выбери текстовый файл карты')
-      const board=parseMap(b.text)
-      Object.assign(g,defaultBoard(board.map),board)
-      return
-    }
-    if(b.op==='start')return start(g)
-    if(b.op==='bot')return join(g,['Мира','Мартин','Ян','Лада','Феликс','Кай','Рей'].find(n=>!g.players.some(a=>a.name.toLowerCase()===n.toLowerCase())),true)
-    if(b.op==='remove' && Number.isInteger(b.id) && b.id>0 && g.players[b.id]){g.players.splice(b.id,1);return}
-    check(false)
-  }
-  check(g.phase==='play')
   if(g.setup)return place(g,id,b)
-  if(g.mustRoll){
-    check(id===g.turn,'Сейчас ход другого игрока')
-    check(b.op==='roll','Сначала брось кубики')
-    return roll(g)
-  }
-  check(b.op!=='roll','Кубики уже брошены')
-  const a=g.players[g.turn]
-  if(b.op==='accept'){
-    const o=g.offer
-    check(o && id!==g.turn && b.code===o.code,'Обмен уже закрыт')
-    check(a.bag[o.give] && p.bag[o.want],'Не хватает ресурсов')
-    a.bag[o.give]--;a.bag[o.want]++;p.bag[o.give]++;p.bag[o.want]--
-    g.offer=null
-    log(g,a.name+' и '+p.name+' обменялись грузами')
-    return
-  }
-  check(id===g.turn,'Сейчас ход другого игрока')
-  if(b.op==='end')return next(g)
-  if(b.op==='cancel'){g.offer=null;return}
-  if(['offer','market'].includes(b.op)){
-    const {give,want}=b
-    check([0,1,2,3,4].includes(give) && [0,1,2,3,4].includes(want) && give!==want,'Выбери разные ресурсы')
-    const price=b.op==='offer'?1:rate(g,id,give)
-    check(p.bag[give]>=price,'Не хватает ресурсов')
-    if(b.op==='offer'){
-      check(g.players.some((a,i)=>!a.bot && i!==id),'Боты торгуют только с рынком')
-      g.offer={give,want,code:token()};return
-    }
-    g.offer=null
-    p.bag[give]-=price;p.bag[want]++
-    log(g,p.name+' • рынок, '+price+' → 1')
-    return
-  }
-  check(b.op==='build' && g.actions>0,'Заверши ход')
-  const {index,kind}=b
-  const plan=build(g,id,kind,index)
-  check(plan && afford(p,plan.cost),'Стройка недоступна')
-  g.offer=null
-  plan.cost.forEach((n,i)=>p.bag[i]-=n)
-  g.actions--
-  if(kind==='edge'){
-    g.roads[index]=id
-    log(g,p.name+' строит дорогу')
+  if(blocked(g)&&!g.freeRoads)robberAction(g,id,b)
+  else if(['market','offer','cancel','reply','deal'].includes(b.op)){
+    check(!g.freeRoads,'Сначала построй бесплатные дороги')
+    trade(g,id,b)
   }else{
-    const light=!!g.houses[index]
-    g.houses[index]={owner:id,light}
-    log(g,p.name+(light?' зажигает маяк':' строит дом')+'  +2 ★')
-  }
-  if(points(g,id)>=goal)g.phase='end'
-}
-
-// One decision per timer tick, using the same prices and validation as humans.
-export function botStep(g){
-  if(g.mustRoll)return act(g,g.turn,{op:'roll'})
-  if(!g.actions)return next(g)
-  const id=g.turn,p=g.players[id],{vertices,edges}=graph(g.map)
-  if(g.setup){
-    const kind=g.setup.site===null?'vertex':'edge'
-    const options=(kind==='vertex'?vertices:edges).map((v,index)=>({index,score:(v.tiles.length+Math.random())})).filter(o=>build(g,id,kind,o.index)).sort((a,b)=>b.score-a.score)
-    return act(g,id,{op:'build',kind,index:options[0].index})
-  }
-  const prices=[0,1,2,3,4].map(i=>rate(g,id,i))
-  const options=[]
-  for(const kind of ['vertex','edge']){
-    const list=kind==='vertex'?vertices:edges
-    list.forEach((item,index)=>{
-      const plan=build(g,id,kind,index)
-      if(!plan)return
-      if(kind==='edge' && g.houses[item.a] && g.houses[item.b])return
-      const bag=[...p.bag],trades=[]
-      for(let want=0;want<5;want++){
-        while(bag[want]<plan.cost[want]){
-          const give=bag.findIndex((n,i)=>n>=plan.cost[i]+prices[i])
-          if(give<0)return
-          trades.push({op:'market',give,want})
-          bag[give]-=prices[give];bag[want]++
-        }
+    check(id===g.turn,'Сейчас ход другого игрока')
+    if(b.op==='build')construct(g,id,b)
+    else{
+      check(!g.freeRoads,'Сначала построй бесплатные дороги')
+      if(b.op==='roll')roll(g)
+      else if(b.op==='buy'||b.op==='card')cardAction(g,id,b)
+      else{
+        check(b.op==='end')
+        check(!g.mustRoll,'Сначала брось кубики')
+        next(g)
       }
-      const score=plan.gain*4+Number(kind==='vertex'&&!g.houses[index])*2-trades.length+Math.random()
-      options.push({kind,index,trades,score})
-    })
+    }
   }
-  const choice=options.sort((a,b)=>b.score-a.score)[0]
-  if(!choice)return next(g)
-  for(const trade of choice.trades)act(g,id,trade)
-  act(g,id,{op:'build',kind:choice.kind,index:choice.index})
+  refresh(g)
+  if(g.phase==='play')pruneOffers(g)
 }
 
+// The turn clock ran out: finish what must be finished at random, build and buy nothing.
+export function expire(g){
+  const any=n=>randomInt(n),id=g.turn
+  g.expired=(g.expired||0)+1
+  if(g.setup)return act(g,id,{op:'build',kind:g.setup.site===null?'vertex':'edge',index:(list=>list[any(list.length)])(spots(g,id,g.setup.site===null?'house':'road'))})
+  if(g.discards.some(Boolean))return g.discards.forEach((n,i)=>{
+    if(!n)return
+    const left=[...g.players[i].bag],cards=empty()
+    for(;n;n--){
+      let k=any(total(left))
+      const type=left.findIndex(c=>(k-=c)<0)
+      left[type]--
+      cards[type]++
+    }
+    act(g,i,{op:'discard',cards})
+  })
+  log(g,id,'Время вышло: '+g.players[id].name)
+  if(g.mustRoll&&!blocked(g)){
+    act(g,id,{op:'roll'})
+    if(g.phase!=='play'||g.discards.some(Boolean))return
+  }
+  if(g.moveRobber){
+    const tiles=g.map.flatMap((_,i)=>i===g.robber?[]:[i])
+    act(g,id,{op:'robber',tile:tiles[any(tiles.length)]})
+  }
+  if(g.victims.length)act(g,id,{op:'steal',id:g.victims[any(g.victims.length)]})
+  g.freeRoads=0
+  if(g.phase==='play')act(g,id,{op:g.mustRoll?'roll':'end'})
+}
 
+// What one player is allowed to know. id -1 is a spectator.
+export function view(g,id){
+  const over=g.phase==='end'
+  const {invite,deck,stolen,...open}=g
+  return {...open,deck:deck.length,
+    stolen:stolen&&{...stolen,type:[stolen.by,stolen.from].includes(id)?stolen.type:null},
+    players:g.players.map(({key,bag,dev,vp,...p},i)=>({...p,
+      cards:bag.reduce((n,v)=>n+v,0),devs:dev.length,
+      ...(i===id?{bag,dev,vp}:over?{vp}:{})}))}
+}

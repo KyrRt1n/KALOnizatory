@@ -1,45 +1,66 @@
 import {geo,defaultPorts} from './geo.mjs'
 
-export const names = ['Древесина','Руда','Зерно','Глина','Шерсть']
-export const lands = ['Лес','Горы','Пашня','Холмы','Пастбище','Пустыня']
-export const goal = 10
-export const points = (g,id) => g.houses.reduce((n,h)=>n+(h?.owner===id ? h.light?2:1 : 0),0)+(g.longest===id?2:0)+(g.army===id?2:0)+(g.players?.[id]?.vp||0)
-export const afford = (p,cost) => cost.every((v,i)=>v<=p.bag[i])
+export const names=['Дерево','Камень','Зерно','Глина','Овцы']
+export const lands=['Лес','Горы','Поля','Холмы','Пастбище','Пустыня']
+// hand: how many cards survive a seven, goal: points to win, timer: seconds per turn, 0 is off.
+export const defaults={hand:7,goal:10,timer:90}
+export const ranges={hand:[5,20],goal:[5,20],timer:[0,30,45,60,90,120,180,300]}
+export const allowed=(key,n)=>Number.isInteger(n)&&(key==='timer'?ranges.timer.includes(n):key in defaults&&n>=ranges[key][0]&&n<=ranges[key][1])
+export const limits={road:15,house:5,city:4}
+export const costs={road:[1,0,0,1,0],house:[1,0,1,1,1],city:[0,3,2,0,0],card:[0,1,1,0,1]}
+// Five and six players use the larger supply from the expansion box.
+export const supply=n=>n>4?24:19
+export const pips=n=>n?6-Math.abs(7-n):0
 
-const cache = new WeakMap()
+export const points=(g,id)=>g.houses.reduce((n,h)=>n+(h?.owner===id?(h.city?2:1):0),0)+(g.longest===id?2:0)+(g.army===id?2:0)+(g.players?.[id]?.vp||0)
+export const afford=(p,cost)=>cost.every((v,i)=>v<=p.bag[i])
+// Something must be resolved before the turn can go on.
+export const blocked=g=>!!(g.discards?.some(Boolean)||g.moveRobber||g.victims?.length||g.freeRoads)
+export const piecesLeft=(g,id)=>({
+  road:limits.road-g.roads.filter(r=>r===id).length,
+  house:limits.house-g.houses.filter(h=>h?.owner===id&&!h.city).length,
+  city:limits.city-g.houses.filter(h=>h?.owner===id&&h.city).length
+})
+
+const cache=new WeakMap()
 export function graph(map){
   if(!cache.has(map))cache.set(map,geo(map))
   return cache.get(map)
 }
 
-export function islands(){
+function shuffle(a){
+  for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}
+  return a
+}
+const adjacent=(a,b)=>Math.max(Math.abs(a.q-b.q),Math.abs(a.r-b.r),Math.abs(a.q+a.r-b.q-b.r))===1
+
+export function islands(radius=2){
+  const amounts=radius===2?[4,3,4,3,4,1]:[8,6,8,6,8,1]
+  const types=shuffle(amounts.flatMap((n,type)=>Array(n).fill(type)))
   const map=[]
-  const types=[0,0,0,0,1,1,1,2,2,2,2,3,3,3,4,4,4,4,5]
-  for(let r=-2;r<=2;r++)for(let q=-2;q<=2;q++)if(Math.abs(q+r)<=2)
-    map.push({q,r,type:types.splice(Math.floor(Math.random()*types.length),1)[0]})
+  for(let r=-radius;r<=radius;r++)for(let q=-radius;q<=radius;q++)if(Math.abs(q+r)<=radius)map.push({q,r,type:types.pop(),number:null})
   return map
 }
 
-export function defaultBoard(map=islands()){
-  const tokens=[5,2,6,3,8,10,9,12,11,4,8,10,9,4,5,6,3,11]
-  const radius=map.length===19?2:3
-  const start=Math.floor(Math.random()*6)
-  let index=0
-  for(let ring=radius;ring>=0;ring--){
-    const row=map.filter(t=>Math.max(Math.abs(t.q),Math.abs(t.r),Math.abs(t.q+t.r))===ring)
-    const angle=t=>Math.atan2(t.r*Math.sqrt(3),2*t.q+t.r)
-    row.sort((a,b)=>angle(b)-angle(a))
-    for(let k=0;k<row.length;k++){
-      const tile=row[(k+start*ring)%row.length]
-      if(tile.type===5){tile.number=null;continue}
-      tile.number??=tokens[index%18]
-      index++
-      if(!Number.isInteger(tile.number)||tile.number<2||tile.number>12||tile.number===7)throw new Error('Проверь номер жетона')
-    }
+// Fill in missing number tokens. Two red numbers (6 and 8) never touch.
+function number(map){
+  if(map.every(t=>t.type===5||t.number))return
+  const tokens=[2,3,3,4,4,5,5,6,6,8,8,9,9,10,10,11,11,12]
+  const land=map.filter(t=>t.type!==5)
+  const pool=land.map((_,i)=>tokens[i%18])
+  for(let attempt=0;attempt<5000;attempt++){
+    shuffle(pool)
+    land.forEach((t,i)=>t.number=pool[i])
+    const red=land.filter(t=>t.number===6||t.number===8)
+    if(red.every((a,i)=>red.slice(i+1).every(b=>!adjacent(a,b))))return
   }
+}
+
+export function defaultBoard(map=islands()){
+  number(map)
   const {vertices,edges}=graph(map)
   return {map,robber:map.findIndex(t=>t.type===5),ports:defaultPorts(map),houses:Array(vertices.length).fill(null),roads:Array(edges.length).fill(null),
-    title:'Северная гряда',description:'Леса, горы, пашни, холмы и пастбища у холодного моря.'}
+    title:map.length===19?'Остров':'Большой остров',description:''}
 }
 
 export function rate(g,id,give){
@@ -47,34 +68,50 @@ export function rate(g,id,give){
   let price=4
   for(const port of g.ports){
     const {a,b}=edges[port.edge]
-    if(g.houses[a]?.owner!==id && g.houses[b]?.owner!==id)continue
+    if(g.houses[a]?.owner!==id&&g.houses[b]?.owner!==id)continue
     if(port.give===give)return 2
     if(port.give===5)price=3
   }
   return price
 }
 
+// A bank deal may mix several resources: every given pile must be a multiple of its own rate.
+export function bankDeal(g,id,give,want){
+  let earned=0
+  for(let i=0;i<5;i++){
+    if(!give[i])continue
+    const price=rate(g,id,i)
+    if(give[i]%price||want[i])return false
+    earned+=give[i]/price
+  }
+  return earned>0&&earned===want.reduce((n,v)=>n+v,0)
+}
+
+// Returns {type,cost} when the player may put a piece there now, otherwise null. Does not check the price.
 export function build(g,id,kind,index){
-  if((g.mustRoll&&!g.freeRoads)||g.moveRobber||g.discards?.some(n=>n>0)||g.victims?.length||!Number.isInteger(index)||index<0)return null
+  if(g.phase!=='play'||g.turn!==id||!Number.isInteger(index)||index<0)return null
+  if((g.mustRoll&&!g.freeRoads)||g.moveRobber||g.discards?.some(Boolean)||g.victims?.length)return null
   const {vertices,edges}=graph(g.map)
   const vacant=v=>vertices[v]&&!g.houses[v]&&vertices[v].edges.every(e=>!g.houses[edges[e].a]&&!g.houses[edges[e].b])
+  const free=[0,0,0,0,0]
   if(g.setup){
-    if(g.turn!==id)return null
     const v=g.setup.site
-    if(v===null?kind==='vertex'&&vacant(index):kind==='edge'&&vertices[v].edges.includes(index)&&g.roads[index]===null)
-      return {name:v===null?'Основать поселение':'Проложить дорогу',cost:[0,0,0,0,0],gain:v===null?1:0}
-    return null
+    if(v===null)return kind==='vertex'&&vacant(index)?{type:'house',cost:free}:null
+    return kind==='edge'&&vertices[v].edges.includes(index)&&g.roads[index]===null?{type:'road',cost:free}:null
   }
   const linked=v=>vertices[v].edges.some(e=>g.roads[e]===id)
-  if(kind==='edge' && edges[index] && g.roads[index]===null && g.roads.filter(p=>p===id).length<15){
+  const left=piecesLeft(g,id)
+  if(kind==='edge'){
+    if(!edges[index]||g.roads[index]!==null||!left.road)return null
     const {a,b}=edges[index]
-    if([a,b].some(v=>g.houses[v]?g.houses[v].owner===id:linked(v)))
-      return {name:'Построить дорогу',cost:g.freeRoads?[0,0,0,0,0]:[1,0,0,1,0],gain:0}
+    return [a,b].some(v=>g.houses[v]?g.houses[v].owner===id:linked(v))?{type:'road',cost:g.freeRoads?free:costs.road}:null
   }
-  if(!g.freeRoads && kind==='vertex' && vertices[index]){
-    const h=g.houses[index]
-    if(vacant(index) && linked(index)&&g.houses.filter(x=>x?.owner===id&&!x.light).length<5)return {name:'Основать поселение',cost:[1,0,1,1,1],gain:1}
-    if(h?.owner===id && !h.light&&g.houses.filter(x=>x?.owner===id&&x.light).length<4)return {name:'Построить город',cost:[0,3,2,0,0],gain:1}
-  }
-  return null
+  if(g.freeRoads||kind!=='vertex'||!vertices[index])return null
+  const h=g.houses[index]
+  if(!h)return vacant(index)&&linked(index)&&left.house?{type:'house',cost:costs.house}:null
+  return h.owner===id&&!h.city&&left.city?{type:'city',cost:costs.city}:null
+}
+export function spots(g,id,type){
+  const kind=type==='road'?'edge':'vertex'
+  return (kind==='edge'?g.roads:g.houses).flatMap((_,i)=>build(g,id,kind,i)?.type===type?[i]:[])
 }

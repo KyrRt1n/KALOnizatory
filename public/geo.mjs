@@ -50,13 +50,14 @@ export function geo(map) {
 }
 
 
-const basic='B**CW*FS*'
+const codes='FMPCSD'
+const basic='S**CF*PM*'
 function portsFor(map,pattern) {
   const {coast}=geo(map)
   const positions=map.length===19?[0,3,7,10,14,17,21,24,27]:Array.from({length:12},(_,k)=>1+Math.round(k*coast.length/12))
-  return [...pattern].map((symbol,k)=>({edge:coast[positions[k]],give:'WSFCB*'.indexOf(symbol)}))
+  return [...pattern].map((symbol,k)=>({edge:coast[positions[k]],give:'FMPCS*'.indexOf(symbol)}))
 }
-export const defaultPorts=map=>portsFor(map,map.length===19?basic:'WSFCB*WSFCB*')
+export const defaultPorts=map=>portsFor(map,map.length===19?basic:'FMPCS*FMPCS*')
 
 export function parseMap(text) {
   if (typeof text!=='string' || text.length>8192) throw new Error('Нужен небольшой текстовый файл карты')
@@ -64,32 +65,32 @@ export function parseMap(text) {
   const [title,description]=lines
   if(!title||!description||title.length>60 || description.length>400) throw new Error('До 60 знаков в названии и до 400 в описании')
   if (/[<>\u0000-\u001F\u202A-\u202E\u2066-\u2069\uFFFD]/.test(title+description)) throw new Error('Проверь кодировку UTF-8 и убери специальные символы из названия и описания')
-  const legacy=lines.length===9||lines.length===10
-  const radius=legacy?3:2
-  if(!legacy&&lines.length!==7&&lines.length!==8)throw new Error('Укажи название, описание и пять рядов. В конце можно указать гавани.')
+  const radius=lines.length>8?3:2
+  if(lines.length<7||lines.length>10)throw new Error('Нужны название, описание и 5 рядов карты (или 7 рядов для большой). Последней строкой можно указать порты.')
   const map=[]
   for(let r=-radius;r<=radius;r++){
     const raw=lines[r+radius+2].replace(/\s/g,'').toUpperCase()
-    const row=raw.match(/D|[WSFCB]\d*/g)||[]
-    if(row.length!==2*radius+1-Math.abs(r)||row.join('')!==raw)throw new Error('Проверь ряд '+(r+radius+1)+' и коды W, S, F, C, B, D')
+    const row=raw.match(/[FMPCSD](\d\d)?/g)||[]
+    if(row.length!==2*radius+1-Math.abs(r)||row.join('')!==raw)throw new Error('Проверь ряд '+(r+radius+1)+': буквы F, M, P, C, S, D и две цифры, например F08')
     row.forEach((entry,k)=>{
-      const type='WSFCBD'.indexOf(entry[0])
-      const number=entry.length>1?Number(entry.slice(1)):null
-      if(number!==null&&(!Number.isInteger(number)||number<(legacy?1:2)||number>12||number===7))throw new Error('Нужны номера от 2 до 12, кроме 7')
+      const type=codes.indexOf(entry[0])
+      const number=type===5||entry.length===1?null:Number(entry.slice(1))
+      if(number!==null&&(number<1||number>12||number===7))throw new Error('Числа на участках: от 01 до 12, кроме 07')
       map.push({q:Math.max(-radius,-radius-r)+k,r,type,number})
     })
   }
-  if(legacy){
-    // Old single-die maps have no desert. Keep terrain and redistribute tokens.
-    if(!map.some(t=>t.type===5))map[18].type=5
-    if(map.every(t=>t.number<=6))map.forEach(t=>t.number=null)
-  }
-  if(map.filter(t=>t.type===5).length!==1)throw new Error('Карта должна содержать одну пустыню D')
-  if(map.some(t=>t.number===1))throw new Error('Сумма двух кубиков не бывает равна 1')
-  if(map.some(t=>t.number)&&map.some(t=>t.type!==5&&!t.number))throw new Error('Проставь числа на всех участках, кроме пустыни, или убери все номера')
+  if(map.filter(t=>t.type===5).length!==1)throw new Error('На карте должна быть ровно одна пустыня D00')
+  if(map.some(t=>t.number)&&map.some(t=>t.type!==5&&!t.number))throw new Error('Проставь числа на всех участках, кроме пустыни, или убери все')
   const last=lines[2*radius+3]
   if(!last)return {title,description,map,ports:defaultPorts(map)}
   const pattern=last.replace(/^(порты|гавани|ports)\s*:/i,'').replace(/\s/g,'').toUpperCase()
-  if(!/^[WSFCB*]+$/.test(pattern)||pattern.length!==(legacy?12:9))throw new Error('Проверь количество гаваней и коды W, S, F, C, B, *')
+  if(!/^[FMPCS*]+$/.test(pattern)||pattern.length!==(radius===3?12:9))throw new Error('Проверь число портов ('+(radius===3?12:9)+') и буквы F, M, P, C, S, *')
   return {title,description,map,ports:portsFor(map,pattern)}
+}
+
+export function writeMap({title,description,map,ports}){
+  const radius=map.length===19?2:3
+  const rows=[]
+  for(let r=-radius;r<=radius;r++)rows.push(' '.repeat(2*Math.abs(r))+map.filter(t=>t.r===r).map(t=>codes[t.type]+String(t.number||0).padStart(2,'0')).join(' '))
+  return [title,description||'Без описания','',...rows,'','Порты: '+ports.map(p=>'FMPCS*'[p.give]).join(' '),''].join('\n')
 }
