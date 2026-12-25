@@ -1,6 +1,6 @@
 import {randomInt} from 'node:crypto'
 import {parseMap} from './public/geo.mjs'
-import {graph,defaultBoard,islands,build,afford,blocked,supply,spots,defaults,allowed} from './public/rules.mjs'
+import {graph,defaultBoard,islands,build,afford,blocked,supply,spots,defaults,allowed,riverPath,robberTiles,shapes,sizes,capacity,radiusOf} from './public/rules.mjs'
 import {check,token,log,pay,empty,total} from './util.mjs'
 import {roll,robberAction,trade,pruneOffers} from './economy.mjs'
 import {initCards,cardAction,refresh} from './cards.mjs'
@@ -8,17 +8,25 @@ import {initCards,cardAction,refresh} from './cards.mjs'
 const botNames=['Мира','Мартин','Ян','Лада','Феликс','Кай','Рей']
 function player(name,bot=false){
   check(typeof name==='string'&&name.trim().length>0&&name.trim().length<=16&&!/[\x00-\x1F\u202A-\u202E\u2066-\u2069]/.test(name),'Нужно имя от 1 до 16 знаков')
-  return {name:name.trim(),bot,auto:false,key:token(),bag:empty(),dev:[],vp:0,knights:0,length:0}
+  return {name:name.trim(),bot,auto:false,key:token(),bag:empty(),dev:[],vp:0,knights:0,length:0,finds:0,ports:0}
 }
 const fresh=()=>({
   phase:'lobby',log:[],turn:0,first:0,round:1,serial:0,setup:null,mustRoll:false,dice:[],rollId:0,yields:[],shortage:[],bank:empty(),deck:[],
-  discards:[],moveRobber:false,victims:[],stolen:null,offers:[],played:false,freeRoads:0,army:null,longest:null,winner:null
+  discards:[],moveRobber:false,victims:[],stolen:null,offers:[],played:false,freeRoads:0,army:null,longest:null,harbor:null,winner:null,paused:null
 })
-export const room=name=>({invite:token(),custom:false,settings:{...defaults},players:[player(name)],...defaultBoard(),...fresh()})
+export const room=name=>({invite:token(),custom:false,shape:'land',settings:{...defaults},players:[player(name)],...defaultBoard(),...fresh()})
 
-// More than four players need the larger island unless the host has loaded a map.
+// The usual size for this many players. Straits take room, so an archipelago starts one step larger.
+const usual=(g,shape)=>(g.players.length>4?3:2)+(shape==='isles'?1:0)
+function random(g,size,shape=g.shape||'land'){
+  for(let radius=size||usual(g,shape);;radius++){
+    const board={...defaultBoard(islands(radius,!!g.settings.river,shape)),shape,title:shapes[shape]}
+    if(size||radius===sizes.at(-1)||capacity({...board,settings:g.settings})>=g.players.length)return board
+  }
+}
+// The size follows the number of players until the host picks a size or loads a map.
 function fitBoard(g){
-  if(!g.custom&&g.players.length>4&&g.map.length===19)Object.assign(g,defaultBoard(islands(3)))
+  if(!g.custom&&(radiusOf(g.map)!==usual(g,g.shape)||capacity(g)<g.players.length))Object.assign(g,random(g))
 }
 export function join(g,name,bot=false){
   check(g.phase==='lobby','Партия уже началась')
@@ -32,6 +40,7 @@ export function join(g,name,bot=false){
 
 function start(g){
   check(g.players.length>=2,'Нужно хотя бы два игрока')
+  check(capacity(g)>=g.players.length,'На этой карте не хватит места на всех. Выбери карту побольше'+(g.settings.river?' или выключи реку':''))
   Object.assign(g,fresh(),{phase:'play',setup:{step:0,site:null},bank:Array(5).fill(supply(g.players.length)),first:randomInt(g.players.length)})
   g.turn=g.first
   initCards(g)
@@ -84,15 +93,28 @@ function construct(g,id,b){
 
 function lobby(g,id,b){
   check(id===0,'Это может сделать только ведущий')
-  if(b.op==='random')return Object.assign(g,defaultBoard(islands(b.big?3:2)),{custom:b.big===g.players.length>4?false:'size'})
+  if(b.op==='random'){
+    check(Object.hasOwn(shapes,b.shape)&&(b.size===undefined||sizes.includes(b.size)),'Такой карты нет')
+    // Another type of map keeps the chosen size.
+    const size=b.size||(g.custom==='size'?radiusOf(g.map):undefined)
+    return Object.assign(g,random(g,size,b.shape),{custom:size&&size!==usual(g,b.shape)?'size':false})
+  }
   if(b.op==='load'){
     let board
     try{board=parseMap(b.text)}catch(e){check(false,e.message)}
+    if(!riverPath(board.map))g.settings.river=0
     return Object.assign(g,defaultBoard(board.map),board,{custom:'file'})
   }
   if(b.op==='settings'){
     check(allowed(b.name,b.value),'Такое значение не подходит')
+    // The jungle and the river both take the only desert.
+    if(b.value&&b.name==='river'){
+      check(g.custom!=='file'||riverPath(g.map),'На этой карте реке негде течь: нужны подряд горы, лес и пустыня. Выбери случайную карту')
+      g.settings.jungle=0
+    }
+    if(b.value&&b.name==='jungle')g.settings.river=0
     g.settings[b.name]=b.value
+    if(g.settings.river&&!riverPath(g.map))Object.assign(g,random(g,radiusOf(g.map)))
     return
   }
   if(b.op==='start')return start(g)
@@ -101,16 +123,16 @@ function lobby(g,id,b){
   // The list shifts after each removal, so a double click could hit the next player.
   check(b.name===undefined||b.name===g.players[b.id].name,'Этот игрок уже убран')
   g.players.splice(b.id,1)
-  if(!g.custom&&g.players.length<5&&g.map.length===37)Object.assign(g,defaultBoard())
+  fitBoard(g)
 }
 
 // Everyone keeps their seat, the settings stay. A finished game gets a new random map, a stopped one keeps its own.
 function toLobby(g,id){
   check(id===0,'Это может сделать только ведущий')
   const same=g.custom==='file'||g.phase==='play'
-  const board=defaultBoard(same?g.map:islands(g.map.length===19?2:3))
+  const board=same?defaultBoard(g.map):random(g,g.custom?radiusOf(g.map):undefined)
   if(same)Object.assign(board,{ports:g.ports,title:g.title,description:g.description})
-  for(const p of g.players)Object.assign(p,{bag:empty(),dev:[],vp:0,knights:0,length:0,auto:false})
+  for(const p of g.players)Object.assign(p,{bag:empty(),dev:[],vp:0,knights:0,length:0,finds:0,ports:0,auto:false})
   Object.assign(g,board,fresh())
 }
 
@@ -119,6 +141,15 @@ export function act(g,id,b){
   if(g.phase==='lobby')return lobby(g,id,b)
   if(b.op==='again')return toLobby(g,id)
   check(g.phase==='play','Партия закончена')
+  // Anyone at the table may stop the game and anyone may resume it.
+  if(b.op==='pause'){
+    const on=b.on===true
+    if(on===(g.paused!==null&&g.paused!==undefined))return
+    g.paused=on?id:null
+    log(g,id,g.players[id].name+(on?' ставит игру на паузу':' снимает игру с паузы'))
+    return
+  }
+  check(g.paused===null||g.paused===undefined,'Сейчас пауза')
   if(g.setup)return place(g,id,b)
   if(blocked(g)&&!g.freeRoads)robberAction(g,id,b)
   else if(['market','offer','cancel','reply','deal'].includes(b.op)){
@@ -145,6 +176,8 @@ export function act(g,id,b){
 // The turn clock ran out: finish what must be finished at random, build and buy nothing.
 export function expire(g){
   const any=n=>randomInt(n),id=g.turn
+  // Nobody rolled in time: the dice go by themselves and the turn itself continues.
+  if(!g.setup&&g.mustRoll&&!blocked(g))return act(g,id,{op:'roll'})
   g.expired=(g.expired||0)+1
   if(g.setup)return act(g,id,{op:'build',kind:g.setup.site===null?'vertex':'edge',index:(list=>list[any(list.length)])(spots(g,id,g.setup.site===null?'house':'road'))})
   if(g.discards.some(Boolean))return g.discards.forEach((n,i)=>{
@@ -159,12 +192,8 @@ export function expire(g){
     act(g,i,{op:'discard',cards})
   })
   log(g,id,'Время вышло: '+g.players[id].name)
-  if(g.mustRoll&&!blocked(g)){
-    act(g,id,{op:'roll'})
-    if(g.phase!=='play'||g.discards.some(Boolean))return
-  }
   if(g.moveRobber){
-    const tiles=g.map.flatMap((_,i)=>i===g.robber?[]:[i])
+    const tiles=robberTiles(g)
     act(g,id,{op:'robber',tile:tiles[any(tiles.length)]})
   }
   if(g.victims.length)act(g,id,{op:'steal',id:g.victims[any(g.victims.length)]})

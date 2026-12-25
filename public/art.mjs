@@ -1,4 +1,4 @@
-import {graph,names,pips,spots} from './rules.mjs'
+import {graph,names,pips,spots,jungle,river,robberTiles} from './rules.mjs'
 
 export const colors=['#d92b3a','#2352e0','#e06a00','#8a35cf','#00907f','#e0378c']
 export const resourceColors=['#1c8248','#6f7f99','#eba914','#cf5229','#7fb52c']
@@ -12,7 +12,7 @@ const at=(x,y,art,k=1,extra='')=>`<g transform="translate(${x} ${y})${k===1?'':`
 
 // Icons are drawn in a 24x24 box with currentColor so they work on any background.
 const icons={
-  r0:f('M2 9.5L14 4l4 8.5L6 18z','currentColor')+f('M4 13.9l12-5.5 1.6 3.6L6 18z','#0003')+c(16.5,8.3,5,'currentColor')+c(16.5,8.3,3.1,'#0005')+c(16.5,8.3,1.3,'currentColor'),
+  r0:f('M12 .8L18 8.5h-3.2L20 15h-3.5L21.5 20.5H2.5L7.5 15H4l5.2-6.5H6z','currentColor')+f('M10.3 20h3.4v3.6h-3.4z','currentColor'),
   r1:f('M2 18l4-9 5-4 5 2 6 11-4 2H5z','currentColor')+f('M11 5l5 2-3 5zM6 9l4 5-3 6H5l-3-2zM13 12l9 6-4 2h-7z','#0003'),
   r2:s('M12 22V8','currentColor',1.8,'stroke-linecap="round"')+[0,1,2].map(i=>f(`M12 ${19-i*4.6}q-6-.4-6-6 5.6 0 6 6zM12 ${19-i*4.6}q6-.4 6-6-5.6 0-6 6z`,'currentColor')).join('')+f('M12 9q-3-3 0-7.5 3 4.5 0 7.5z','currentColor'),
   r3:f('M7.2 4.5h9.6v6H7.2zM2 12h9.3v6.5H2zM12.7 12H22v6.5h-9.3z','currentColor')+f('M7.2 8.7h9.6v1.8H7.2zM2 16.6h9.3v1.9H2zM12.7 16.6H22v1.9h-9.3z','#0003'),
@@ -29,6 +29,8 @@ const icons={
   roads:s('M2.5 15L10 4.5M13 20.5L21.5 9','currentColor',5,'stroke-linecap="round"')+s('M15 3.5h6M18 .8v5.4','currentColor',2,'stroke-linecap="round"'),
   plenty:f('M3.5 6h8q1.5 0 1.5 1.5v11q0 1.5-1.5 1.5h-8Q2 20 2 18.5v-11Q2 6 3.5 6z','currentColor','opacity=".6"')+f('M9.5 3.5h8Q19 3.5 19 5v11q0 1.5-1.5 1.5h-8Q8 17.5 8 16V5q0-1.5 1.5-1.5z','currentColor')+s('M13.5 7.5v6M10.5 10.5h6','#0008',2,'stroke-linecap="round"'),
   monopoly:f('M9 8h6v8H9z','currentColor')+s('M12 .8v4M12 23.2v-4M.8 12h4.5M23.2 12h-4.5','currentColor',2,'stroke-linecap="round"')+f('M9 3.5h6L12 7zM9 20.5h6L12 17zM3.8 9v6L7.5 12zM20.2 9v6L16.5 12z','currentColor'),
+  find:s('M12 2.6a9.4 9.4 0 1 0 .01 0z','currentColor',2.6)+f('M16.8 7.2l-3 6.6-6.6 3 3-6.6z','currentColor')+c(12,12,1.5,'#0006'),
+  anchor:c(12,4.6,2.6,'none','stroke="currentColor" stroke-width="2.4"')+s('M12 7.5V21M7 11h10M3.5 14q1 7 8.5 7t8.5-7','currentColor',2.6,'stroke-linecap="round"'),
   vp:f('M12 2l3 6.6 7.2.8-5.4 4.8 1.6 7.1L12 17.6l-6.4 3.7 1.6-7.1L1.8 9.4 9 8.6z','currentColor')
 }
 export const sprite=`<svg width="0" height="0" style="position:absolute" aria-hidden="true">${Object.entries(icons).map(([id,art])=>`<symbol id="i-${id}" viewBox="0 0 24 24">${art}</symbol>`).join('')}</svg>`
@@ -50,6 +52,11 @@ const scenes=[
   ['#a9d84e',f('M-47 27V6Q-14-10 12 4T47-2V27L0 54Z','#97c93d')+sheep(-17,-20,.95)+sheep(20,-13,.8)+tuft(2,-34)+tuft(-36,2)+tuft(38,8)+tuft(-26,31)+tuft(24,33)],
   ['#f0d79c',f('M-47-6Q-20-24 4-8T47-12V27L0 54-47 27Z','#e6c684')+f('M-47 16Q-16 0 8 14T47 10V27L0 54-47 27Z','#dab56c')+s('M-20-8V-34M-20-18h-8v-8M-20-14h8v-10','#3f9154',5,'stroke-linecap="round" stroke-linejoin="round"')+f('M12-12l7-9 9 3 4 7z','#c79f57')]
 ]
+const palm=(x,y,k)=>at(x,y,s('M0 0Q-4-14 2-26','#7a5230',4,'stroke-linecap="round"')+[[-17,-24],[-13,-37],[4,-42],[18,-34],[18,-21]].map(([a,b])=>f(`M2-27Q${a/2-2} ${b-6} ${a} ${b}Q${a/2+3} ${b+7} 2-27Z`,'#1f8f5b')).join('')+c(1,-25,2.4,'#7a5230'),k)
+const wild=['#0f7a63',f('M-47-14Q-22-32 0-16T47-18V27L0 54-47 27Z','#0c6a56')+f('M-47 14Q-18-2 6 12T47 8V27L0 54-47 27Z','#095a49')+palm(-24,4,.86)+palm(23,2,.92)+f('M-9-14h18v5H-9zM-13-9h26v5h-26zM-6-20H6v6H-6z','#c9b98a')+f('M-2.5-9h5v5h-5z','#5b5133')]
+const nugget=(x,y,k)=>at(x,y,f('M-8 4L-5-5 3-7 9-1 7 6-3 8Z','#ffd84a')+f('M-5-5L3-7 9-1 1 0Z','#fff0a3'),k)
+const gold=['#c99643',f('M-47-10Q-20-28 0-12T47-16V27L0 54-47 27Z','#b98434')+f('M-47 14Q-16-4 8 12T47 8V27L0 54-47 27Z','#a67329')+nugget(-22,-14,1.1)+nugget(20,-20,1.2)+nugget(0,-30,.9)+nugget(-30,14,.8)+nugget(31,12,.9)+nugget(-2,24,1)]
+const waves=[[-22,-20],[4,-4],[-24,12],[2,28]].map(([x,y])=>s(`M${x-10} ${y}q5-6 10 0t10 0 10 0`,'#a5dcf3',3,'stroke-linecap="round" opacity=".8"')).join('')
 const token=n=>{
   const red=n===6||n===8,color=red?'#d3202f':ink,k=pips(n)
   return c(0,14,17,'#fff')+`<text x="0" y="19" text-anchor="middle" class="token" fill="${color}">${n}</text>`+Array.from({length:k},(_,i)=>c((i-(k-1)/2)*4.2,25,1.5,color)).join('')
@@ -63,12 +70,22 @@ export function bounds(map){
 
 // Sea, land and ports only change with the map.
 export function terrain(g){
-  const {vertices,edges,centers,coast}=graph(g.map)
-  const shore='M'+coast.map(i=>{const v=vertices[edges[i].a];return v.x+' '+v.y}).join('L')+'Z'
+  const {vertices,edges,centers,coasts}=graph(g.map),jungleTile=jungle(g),path=river(g)
+  const shore=coasts.map(loop=>'M'+loop.map(i=>{const v=vertices[edges[i].a];return v.x+' '+v.y}).join('L')+'Z').join('')
   const land=g.map.map((t,i)=>{
-    const [base,art]=scenes[t.type]
-    return `<g transform="translate(${centers[i].x} ${centers[i].y})">${f(hex,base)}<g clip-path="url(#hex)">${art}</g>${t.number?token(t.number):''}</g>`
+    if(t.type===6)return ''
+    const [base,art]=i===jungleTile?.tile?wild:i===path?.[2]?gold:scenes[t.type]
+    const title=i===jungleTile?.tile?'<title>Джунгли: находки для гэмблы</title>':i===path?.[2]?'<title>Золотой прииск: постройка здесь даёт ещё одно очко</title>':''
+    return `<g transform="translate(${centers[i].x} ${centers[i].y})">${title}${f(hex,base)}<g clip-path="url(#hex)">${art}</g></g>`
   }).join('')
+  const tokens=g.map.map((t,i)=>{const n=i===jungleTile?.tile?jungleTile.number:t.number;return n?at(centers[i].x,centers[i].y,token(n)):''}).join('')
+  let water=''
+  if(path){
+    // From the mountains through the forest to the mine, with gentle bends. It stays above the number tokens.
+    const [m,k,e]=path.map(i=>centers[i]),dx=(k.x-m.x)/92,dy=(k.y-m.y)/92,bend=(p,q,n)=>`${(p.x+q.x)/2-dy*n} ${(p.y+q.y)/2-14+dx*n}`
+    const d=`M${m.x} ${m.y-14}Q${bend(m,k,16)} ${k.x} ${k.y-14}T${e.x} ${e.y-14}`
+    water=s(d,'#1f7fb0',17,'stroke-linecap="round"')+s(d,'#4db6e6',12,'stroke-linecap="round"')+s(d,'#a5dcf3',2.5,'stroke-linecap="round" stroke-dasharray="9 12"')
+  }
   const grid=edges.map(({a,b})=>`M${vertices[a].x} ${vertices[a].y}L${vertices[b].x} ${vertices[b].y}`).join('')
   const ports=g.ports.map(({edge,give})=>{
     const p=vertices[edges[edge].a],q=vertices[edges[edge].b],mx=(p.x+q.x)/2,my=(p.y+q.y)/2
@@ -78,7 +95,7 @@ export function terrain(g){
       ${c(x,y,21,any?'#fff':resourceColors[give],`stroke="${any?ink:'#fff'}" stroke-width="2.5"`)}${any?'':mark('r'+give,x,y-6,17,'#fff')}<text x="${x}" y="${y+(any?5:14)}" text-anchor="middle" class="${any?'ratio big':'ratio'}" fill="${any?ink:'#fff'}">${any?'3:1':'2:1'}</text></g>`
   }).join('')
   return `<defs><clipPath id="hex"><path d="${hex}"/></clipPath></defs>
-    ${s(shore,'#3fabdc',74)}${s(shore,'#62bfe6',44)}${ports}${s(shore,sand,20)}${land}${s(grid,sand,5)}`
+    ${s(shore,'#3fabdc',74)}${s(shore,'#62bfe6',44)}${g.map.map((t,i)=>t.type===6?at(centers[i].x,centers[i].y,waves):'').join('')}${ports}${s(shore,sand,20)}${land}${s(grid,sand,5)}${water}${tokens}`
 }
 
 const piece={
@@ -91,11 +108,17 @@ const spot=(key,x,y,art,label,chosen,r=26)=>`<g transform="translate(${x} ${y})"
 // Everything that changes during play. ui: {me, mode, chosen, fresh:Set, lit}
 export function pieces(g,ui){
   const {vertices,edges,centers}=graph(g.map)
-  const {me,mode,chosen,fresh}=ui
+  const {me,mode,chosen,fresh}=ui,dot=ui.dot||1
   const mine=colors[me]
   let out=''
-  if(g.phase==='lobby')return out
-  if(ui.lit)g.map.forEach((t,i)=>{if(t.number===ui.lit&&i!==g.robber)out+=`<g transform="translate(${centers[i].x} ${centers[i].y})" class="lit">${s(hex,'#fff',7,'stroke-linejoin="round"')}</g>`})
+  if(g.phase==='lobby'){
+    // While the host or a guest drags the size slider, the starting crossroads show the real dots.
+    const banks=river(g)||[]
+    if(ui.preview)for(const v of vertices)if(!v.tiles.some(t=>banks.includes(t)))out+=`<g transform="translate(${v.x} ${v.y})" pointer-events="none">${c(0,0,7*dot,mine)}${c(0,0,3.6*dot,'#fff')}</g>`
+    return out
+  }
+  const wildTile=jungle(g)
+  if(ui.lit)g.map.forEach((t,i)=>{if((i===wildTile?.tile?wildTile.number:t.number)===ui.lit&&i!==g.robber)out+=`<g transform="translate(${centers[i].x} ${centers[i].y})" class="lit">${s(hex,'#fff',7,'stroke-linejoin="round"')}</g>`})
   const r=centers[g.robber]
   if(r)out+=`<g transform="translate(${r.x} ${r.y})">${f(hex,'#14213d66')}</g>`
   const line=(i,art,cls='')=>{
@@ -115,14 +138,13 @@ export function pieces(g,ui){
   })
   if(mode==='house'||mode==='city')for(const i of spots(g,me,mode)){
     const {x,y}=vertices[i],key='vertex-'+i
-    out+=spot(key,x,y,mode==='city'?c(0,-2,23,'none',`stroke="#fff" stroke-width="5" class="halo"`)+`<g class="ghost">${piece.city(mine)}</g>`:c(0,0,11,mine,'class="halo"')+c(0,0,6,'#fff','class="core"')+`<g class="ghost">${piece.house(mine)}</g>`,mode==='city'?'Построить город':'Построить поселение',chosen===key)
+    out+=spot(key,x,y,mode==='city'?c(0,-2,23,'none',`stroke="#fff" stroke-width="5" class="halo"`)+`<g class="ghost">${piece.city(mine)}</g>`:c(0,0,7*dot,mine,'class="halo"')+c(0,0,3.6*dot,'#fff','class="core"')+`<g class="ghost">${piece.house(mine)}</g>`,mode==='city'?'Построить город':'Построить поселение',chosen===key)
   }
   if(r)out+=at(r.x-25,r.y+16,`<g class="${fresh.has('robber')?'pop':''}">${robber}</g>`)
-  if(mode==='robber')g.map.forEach((t,i)=>{
-    if(i===g.robber)return
-    const key='tile-'+i
+  if(mode==='robber')for(const i of robberTiles(g)){
+    const key='tile-'+i,t=g.map[i]
     out+=`<g transform="translate(${centers[i].x} ${centers[i].y})" data-spot="${key}" class="spot tile${chosen===key?' chosen':''}" role="button" tabindex="0" aria-label="Поставить грабителя: ${t.number||'пустыня'}">${f(hex,'transparent')}${s(hex,'#fff',5,'class="edge"')}<g class="ghost" transform="translate(-25 16)">${robber}</g></g>`
-  })
+  }
   return out
 }
 export {sea}

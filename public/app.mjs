@@ -1,4 +1,4 @@
-import {names,points,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots} from './rules.mjs'
+import {names,points,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
 import {terrain,pieces,bounds,icon,sprite,colors,resourceColors} from './art.mjs'
 import {play,unlock,mute} from './sound.mjs'
 
@@ -19,6 +19,7 @@ document.body.insertAdjacentHTML('afterbegin',sprite)
 
 let silent=memory.get('silent')==='yes'
 mute(silent)
+let dot=Math.min(2,Math.max(.5,Number(memory.get('dot'))||1))
 let key=memory.get('seat-'+invite)||''
 let state=null,g=null,me=-1
 let mode=null,chosen='',tray=null,lit=0,gains=null,endsAt=0,fresh=new Set()
@@ -50,9 +51,11 @@ const put=(q,html)=>{
   if(el.html===html)return false
   // Redrawing replaces the elements, so the keyboard focus and the log position are carried over.
   const old=document.activeElement,held=old&&el.contains(old)?{...old.dataset,label:old.getAttribute('aria-label')}:null
-  const y=el.querySelector('.log')?.scrollTop
+  const past=el.querySelector('.log'),y=past?.reading?past.scrollTop:null
   el.innerHTML=el.html=html
-  if(y&&el.querySelector('.log'))el.querySelector('.log').scrollTop=y
+  // The log follows the newest line unless the player has scrolled up to read.
+  const lines=el.querySelector('.log')
+  if(lines){lines.reading=y!==null;lines.scrollTop=y??lines.scrollHeight}
   if(held?.do||held?.spot){
     const all=[...el.querySelectorAll('[data-do],[data-spot]')]
     const next=all.find(x=>x.dataset.do===held.do&&x.dataset.spot===held.spot)||held.label&&all.find(x=>x.getAttribute('aria-label')===held.label)
@@ -70,12 +73,14 @@ function toast(text,style=''){
 }
 
 /* What the player may do now */
-const playing=()=>g?.phase==='play'
+const paused=()=>g?.phase==='play'&&typeof g.paused==='number'
+const playing=()=>g?.phase==='play'&&!paused()
 const myTurn=()=>playing()&&g.turn===me
 const settling=()=>g.discards?.some(Boolean)||g.moveRobber||g.victims?.length
 const free=()=>myTurn()&&!g.setup&&!g.mustRoll&&!settling()&&!g.freeRoads
 const forcedMode=()=>!myTurn()||g.discards?.some(Boolean)?null:g.setup?(g.setup.site===null?'house':'road'):g.moveRobber?'robber':g.freeRoads?'road':null
-const canMake=type=>free()&&afford(g.players[me],costs[type])&&(type==='card'?g.deck>0:spots(g,me,type).length>0)
+const lacks=p=>[1,2,4].filter(i=>p.bag[i]<costs.card[i])
+const canMake=type=>free()&&(type==='card'?g.deck>0&&lacks(g.players[me]).length<=(g.players[me].finds||0):afford(g.players[me],costs[type])&&spots(g,me,type).length>0)
 
 /* Screens */
 function links(){
@@ -95,8 +100,33 @@ const clockText=n=>n?n<60?n+' сек':Math.floor(n/60)+(n%60?':'+String(n%60).pa
 const settingRows=[
   ['goal','Очков для победы','Обычно 10, для быстрой партии 7'],
   ['hand','Максимум карт в руке','У кого больше, тот на семёрке сбросит половину'],
-  ['timer','Таймер хода','Когда время выйдет, ход закончится сам']
+  ['timer','Таймер хода','Идёт после броска. На сам бросок 5 секунд, потом кубики бросятся сами']
 ]
+const expansions=[
+  ['jungle','Джунгли','Вместо пустыни. Выпало число джунглей, и соседи получают находки. Одна находка заменяет любую карту при покупке гэмблы'],
+  ['river','Большая река','Течёт с гор через лес к золотому прииску. На берегах нельзя начинать, а каждая постройка у прииска даёт ещё 1 очко'],
+  ['harbor','Хозяин гавани','Поселение в порту даёт 1 очко гавани, город 2. Кто первым наберёт 3, получает +2 победных очка, пока его не обгонят'],
+  ['friendly','Добрый грабитель','Не встаёт рядом с теми, у кого всего 2 очка']
+]
+const expansionsView=()=>expansions.map(([key,label,hint])=>{
+  const on=!!g.settings[key],stuck=key==='river'&&!on&&g.custom==='file'&&!riverPath(g.map)
+  return `<div class="setting"><div><b>${label}</b><small>${stuck?'На этой карте реке негде течь. Выбери случайную':hint}</small></div>${state.host?`<button class="switch" role="switch" aria-checked="${on}" aria-label="${label}" data-do="set-${key}-${on?0:1}" ${stuck?'disabled':''}></button>`:`<output>${on?'есть':'нет'}</output>`}</div>`
+}).join('')
+const dotView=()=>`<div class="setting"><div><b>Точки для поселений</b><small>Размер на твоём экране, у других не меняется</small></div><svg class="dot" viewBox="-15 -15 30 30" width="34" height="34" aria-hidden="true"><circle r="7" fill="${colors[me]}"/><circle r="3.6" fill="#fff"/></svg><input id="dot" type="range" min="0.5" max="2" step="0.1" aria-label="Размер точек для поселений"></div>`
+function showDot(){
+  if(!$('#dot'))return
+  $('#dot').value=dot
+  $('.dot').style.setProperty('--k',dot)
+}
+// The slider position lives outside the markup, so redrawing the lobby does not interrupt a drag.
+let sizing=false,previewing=0
+const sizeNames=['Маленькая','Средняя','Большая','Огромная']
+const sizeText=radius=>sizeNames[radius-2]+', '+(3*radius*(radius+1)+1)+(radius>3?' клетка':' клеток')
+function showSize(){
+  if(!$('#size'))return
+  if(!sizing)$('#size').value=radiusOf(g.map)
+  $('#size-text').textContent=sizeText(+$('#size').value)
+}
 function settingsView(){
   const value=(key,n)=>key==='timer'?clockText(n):n
   return settingRows.map(([key,label,hint])=>{
@@ -107,15 +137,19 @@ function settingsView(){
   }).join('')
 }
 function lobby(){
-  const n=g.players.length,big=g.map.length>19,own=g.custom==='file'
+  const n=g.players.length,shape=g.shape||'land',own=g.custom==='file'
   const seats=g.players.map((p,i)=>`<div class="seat" ${paint(colors[i])}><span>${esc(p.name)}</span><small>${i===me?'ты':p.bot?'бот':p.online?'подключён':'нет связи'}</small>${state.host&&i?`<button data-do="remove-${i}" aria-label="Убрать: ${esc(p.name)}">×</button>`:''}</div>`).join('')
   const maps=(state.maps||[]).map((file,i)=>{const name=file.replace(/\.kal$/i,'');return btn('open-'+i,esc(name),own&&(g.title===name)?'dark':'')}).join('')
-  const map=state.host?`<div class="two">${btn('map-small','Случайная',!big&&!own?'dark':'')}${btn('map-big','Случайная большая',big&&!own?'dark':'')}${maps}</div>
+  const map=state.host?`<div class="three">${Object.entries(shapes).map(([key,name])=>btn('map-'+key,name,!own&&shape===key?'dark':'')).join('')}</div>
+    <p class="hint">${own?'Эти карты каждый раз собираются заново.':'Нажми ещё раз, чтобы перемешать. <button class="link" data-do="save">Сохранить эту карту</button>'}</p>
+    <div class="setting"><div><b>Размер карты</b><small>${own?'У готовой карты он свой. Менять можно у острова, озера и архипелага':'<span id="size-text"></span>'}</small></div>${own?'':`<input id="size" type="range" min="${sizes[0]}" max="${sizes.at(-1)}" step="1" aria-label="Размер карты">`}</div>
+    ${capacity(g)<n?`<p class="warn">Здесь хватит места на ${capacity(g)}, а за столом ${n}. Выбери карту побольше.</p>`:''}
+    <h2>Готовые карты</h2><div class="two">${maps}</div>
     <div class="stack">${btn('upload','Загрузить карту из файла',own&&!(state.maps||[]).some(f=>f.replace(/\.kal$/i,'')===g.title)?'dark':'')}</div>
-    ${own?`<p class="hint"><b>${esc(g.title)}</b>. ${esc(g.description)}</p>`:`<p class="hint">Нажми ещё раз, чтобы перемешать. <button class="link" data-do="save">Сохранить эту карту</button></p>`}
-    <p class="hint">Подойдёт файл .kal. Если положить его в папку maps рядом с игрой, карта останется в этом списке.</p>`:`<p>${esc(own?g.title+'. '+g.description:big?'Случайная большая':'Случайная')}</p>`
+    ${own?`<p class="hint"><b>${esc(g.title)}</b>. ${esc(g.description)}</p>`:''}
+    <p class="hint">Подойдёт файл .kal. Если положить его в папку maps рядом с игрой, карта останется в этом списке.</p>`:`<p>${esc(own?g.title+'. '+g.description:shapes[shape]+'. '+sizeText(radiusOf(g.map)))}</p>`
   return `<h1>Настройки партии</h1><h2>За столом ${n} из 6</h2>${seats}${n<6?`<div class="seat empty"><span>Ждём ещё игроков</span></div>`:''}${state.host&&n<6?`<div class="stack">${btn('bot','Добавить бота')}</div>`:''}
-    ${state.host?links():''}<h2>Правила</h2>${settingsView()}<h2>Карта</h2>${map}
+    ${state.host?links():''}<h2>Правила</h2>${settingsView()}<h2>Дополнения</h2>${expansionsView()}<h2>Карта</h2>${map}<h2>Твой экран</h2>${dotView()}
     <div class="launch">${state.host?btn('start',n<2?'Нужен ещё хотя бы один игрок':'Начать партию','main',n<2):'Ждём, когда ведущий начнёт партию'}</div>`
 }
 
@@ -125,7 +159,7 @@ function playersView(){
     const note=i===me?'ты':p.auto?'играет бот':p.bot?'бот':p.online?'':'нет связи'
     const help=state.host&&i&&!p.bot&&!p.online&&!p.auto&&playing()?btn('auto-'+i,'Отдать боту'):''
     return `<div class="player${playing()&&g.turn===i?' active':''}" ${paint(colors[i])}><span class="name">${esc(p.name)}</span><span class="score" title="Очки">${points(g,i)}</span><span class="note">${note}</span>
-      <span class="stats">${stat('hand',p.cards,'Карты ресурсов')}${stat('card',p.devs,'Гэмбла')}${stat('knight',p.knights,'Рыцари'+(g.army===i?', самая большая армия':''),g.army===i)}${stat('length',p.length,'Длина дороги'+(g.longest===i?', самая длинная':''),g.longest===i)}</span>${help}</div>`
+      <span class="stats">${stat('hand',p.cards,'Карты ресурсов')}${stat('card',p.devs,'Гэмбла')}${stat('knight',p.knights,'Рыцари'+(g.army===i?', самая большая армия':''),g.army===i)}${stat('length',p.length,'Длина дороги'+(g.longest===i?', самая длинная':''),g.longest===i)}${g.settings.jungle?stat('find',p.finds||0,'Находки из джунглей'):''}${g.settings.harbor?stat('anchor',p.ports||0,'Очки гавани'+(g.harbor===i?', хозяин гавани':''),g.harbor===i):''}</span>${help}</div>`
   }
   // My own block comes first, then everyone in turn order after me.
   const n=g.players.length,from=Math.max(me,0)
@@ -135,7 +169,7 @@ const bankView=()=>`<div class="bank"><header><h3>Банк</h3><span>Гэмбл�
   const r=rate(g,me,i)
   return `<li title="${names[i]}: в банке ${n}, твой курс ${r} к 1"><span class="chip" ${res(i)}>${icon('r'+i,24)}${n}</span><span class="${r<4?'better':''}">${r}:1</span></li>`
 }).join('')}</ul></div>`
-const logView=()=>`<ol class="log">${g.log.map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}>${esc(l.text).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${res(i)} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
+const logView=()=>`<ol class="log">${g.log.toReversed().map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}>${esc(l.text).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${res(i)} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
 
 function dockView(){
   const p=g.players[me],left=piecesLeft(g,me)
@@ -232,29 +266,36 @@ function resultView(){
     if(g.players[i].vp)parts.push(count(g.players[i].vp,'очко','очка','очков')+' с карт')
     if(g.longest===i)parts.push('длинная дорога')
     if(g.army===i)parts.push('большая армия')
+    if(g.harbor===i)parts.push('хозяин гавани')
     return `<div class="place" ${paint(colors[i])}><b>${esc(g.players[i].name)}</b><strong>${points(g,i)}</strong><small>${parts.join(', ')}</small></div>`
   }
   return `<div><h2>${g.winner===me?'Победа твоя!':'Победа: '+esc(g.players[g.winner].name)}</h2>${order.map(line).join('')}<div class="foot">${state.host?btn('again','Вернуться в лобби','main'):'<p class="hint">Ведущий может вернуть всех в лобби и начать ещё одну партию.</p>'}</div></div>`
 }
 
+const newest=()=>document.querySelectorAll('.log').forEach(el=>{if(!el.reading)el.scrollTop=el.scrollHeight})
 function render(){
   const screen=!g?'home':g.phase==='lobby'?'lobby':'play'
   document.body.dataset.screen=screen
   const nick=$('#nick'),typed=nick?.value,focused=document.activeElement===nick&&nick
   if(screen!=='play'){
-    if(put('#lobby',g?lobby():home())&&typed!==undefined&&$('#nick')){$('#nick').value=typed;if(focused)$('#nick').focus()}
+    if(put('#lobby',g?lobby():home())){
+      if(typed!==undefined&&$('#nick')){$('#nick').value=typed;if(focused)$('#nick').focus()}
+      showDot()
+    }
+    if(g)showSize()
   }
-  put('#menu',btnless('rules','Правила')+btnless('sound',silent?'Включить звук':'Выключить звук')+(screen==='play'?`<button class="phone" data-do="info">Банк и журнал</button>`:'')+(state.host&&g?btnless('settings',state.status&&!state.active?'Комната: онлайн отключён':'Комната'):''))
+  put('#menu',btnless('rules','Правила')+btnless('sound',silent?'<span class="long">Включить звук</span><span class="short">Звук вкл</span>':'<span class="long">Выключить звук</span><span class="short">Без звука</span>')+(screen==='play'?`<button class="phone" data-do="info">Журнал</button>`:'')+(g?.phase==='play'?btnless(paused()?'resume':'pause',paused()?'Продолжить':'Пауза'):'')+`<button class="fit" data-do="fit">Вся карта</button>`+(state.host&&g?btnless('settings',state.status&&!state.active?'Комната<span class="long">: онлайн отключён</span>':'Комната'):''))
   const shown=g||preview
-  const sig=JSON.stringify([shown.map,shown.ports])
+  const sig=JSON.stringify([shown.map,shown.ports,shown.settings?.jungle,shown.settings?.river])
   if(sig!==mapDrawn){
     mapDrawn=sig
-    $('#board').setAttribute('viewBox',bounds(shown.map).join(' '))
+    base=bounds(shown.map)
+    fit()
     put('#terrain',terrain(shown))
   }
   mode=screen==='play'?forcedMode()||(mode&&mode!=='robber'&&free()&&canMake(mode)?mode:null):null
   if(chosen&&!mode)chosen=''
-  put('#pieces',pieces(g||{...preview,phase:'lobby'},{me,mode,chosen,fresh,lit}))
+  put('#pieces',pieces(g||{...preview,phase:'lobby'},{me,mode,chosen,fresh,lit,dot,preview:!!previewing}))
   if(screen==='play'){
     if(g.discards[me]){if(tray?.kind!=='discard')tray={kind:'discard',give:none(),limit:g.discards[me]}}
     else if(tray&&(tray.kind==='discard'||!trayAllowed()))tray=null
@@ -273,8 +314,11 @@ function render(){
   }else tray=null
   put('#tray',trayView())
   $('#tray').hidden=!tray
+  put('#pause',paused()?`<div><h2>Пауза</h2><p>${g.paused===me?'Её поставил ты':'Её поставил игрок '+esc(g.players[g.paused].name)}. Таймер и боты ждут. Продолжить может любой.</p>${btn('resume','Продолжить','main')}</div>`:'')
+  $('#pause').hidden=!paused()
   put('#result',resultView())
   $('#result').hidden=g?.phase!=='end'
+  newest()
   document.title=myTurn()||g?.discards?.[me]?'● Твой ход — Калонизаторы':'Калонизаторы'
   if($('dialog').open&&['settings','info'].includes(dialogName))openDialog(dialogName)
 }
@@ -300,9 +344,18 @@ function openDialog(name){
     <h3>Обмен</h3><p>Банк меняет 4 одинаковые карты на 1 любую. Поселение у порта улучшает курс до 3 к 1 или до 2 к 1 для ресурса на порту. С игроками можно договориться о любом обмене, но участвовать должен тот, чей ход.</p>
     <h3>Очки</h3><p>Поселение даёт 1 очко, город 2. Самая длинная дорога (от 5 участков подряд) и самая большая армия (от 3 рыцарей) дают по 2. Некоторые карты гэмблы дают 1 очко.</p>
     <h3>Гэмбла</h3><p>Покупаешь карту вслепую: рыцарь, две дороги, два ресурса, монополия или очко. За ход можно сыграть одну карту, и не в тот ход, когда она куплена.</p>
+    ${g?expansions.filter(([key])=>g.settings[key]).map(([,label,hint])=>`<h3>${label}</h3><p>${hint}.</p>`).join(''):''}
+    <h3>Поле</h3><p>Колёсико приближает карту, зажатая мышь двигает её. На телефоне то же самое делают пальцами.</p>
     <h3>Значки у игроков</h3><ul class="legend"><li>${icon('hand',22)}карт ресурсов в руке</li><li>${icon('card',22)}карт гэмблы в руке</li><li>${icon('knight',22)}сыграно рыцарей</li><li>${icon('length',22)}длина самой длинной дороги</li></ul><p>Жёлтым отмечены самая большая армия и самая длинная дорога, каждая даёт 2 очка.</p>`
   if(name==='info')html=`<h2>Стол</h2>${bankView()}${logView()}`
-  if(name==='settings')html=`<h2>Комната</h2>${links()}<p class="hint">Если друг потерял связь, пусть откроет ссылку и выберет своё имя. Партия сохраняется на этом ПК после каждого хода.</p>${playing()?`<div class="stack">${btn('tolobby','Вернуться в лобби')}</div>`:''}<p><button class="link bad" data-do="reset">Завершить партию и удалить её</button></p>`
+  if(name==='settings')html=`<h2>Комната</h2>${links()}<p class="hint">Если друг потерял связь, пусть откроет ссылку и выберет своё имя. Партия сохраняется на этом ПК после каждого хода.</p>${g?.phase==='play'?`<div class="stack">${btn('tolobby','Вернуться в лобби')}</div>`:''}<p><button class="link bad" data-do="reset">Завершить партию и удалить её</button></p>`
+  if(name==='buy'){
+    const p=g.players[me],left=(p.finds||0)-cover.size
+    html=`<h2>Чем заплатить за гэмблу?</h2><p>Находка из джунглей заменяет любую карту. Осталось находок: ${left}.</p>${[1,2,4].map(i=>{
+      const on=cover.has(i),have=p.bag[i]>0
+      return `<div class="setting"><span class="chip pay" ${res(i)}>${icon('r'+i,24)}</span><div><b>${names[i]}</b><small>${have?'В руке: '+p.bag[i]:'В руке нет'}</small></div>${btn('cover-'+i,on?'Находка':'Карта',on?'main':'',on?!have:!left)}</div>`
+    }).join('')}<div class="foot">${btn('pay','Крутить гэмблу','main',!canMake('card')||[1,2,4].some(i=>!cover.has(i)&&!p.bag[i]))}</div>`
+  }
   if(name==='tolobby')html=`<h2>Остановить партию?</h2><p>Все вернутся в лобби на свои места. Настройки и карта останутся, а постройки и карты в руках пропадут.</p><div class="foot">${btn('dialog-off','Играть дальше')}${btn('stop','В лобби','dark')}</div>`
   if(name==='reset')html=`<h2>Удалить партию?</h2><p>Все игроки отключатся, вернуть её не получится.</p><div class="foot">${btn('dialog-off','Оставить')}${btn('confirm','Удалить партию','dark')}</div>`
   if(cards[name]){
@@ -310,7 +363,38 @@ function openDialog(name){
     html=`<h2>${cards[name][0]}</h2><p>${cards[name][1]}</p>${why?`<p class="hint">${why}</p>`:''}${name==='vp'?'':`<div class="foot">${btn('play-'+name,'Сыграть карту','main',!canPlay(name))}</div>`}`
   }
   put(d,'<button class="close" data-do="dialog-off" aria-label="Закрыть">×</button>'+html)
-  if(!d.open)d.showModal()
+  if(!d.open){
+    d.showModal()
+    const lines=d.querySelector('.log')
+    if(lines)lines.scrollTop=lines.scrollHeight
+  }
+}
+
+/* Looking around the board */
+let base=[0,0,1,1],view={x:0,y:0,k:1},dragged=false,cover=new Set()
+const fingers=new Map()
+function look(){
+  const [x,y,w,h]=base,clamp=(v,middle,room)=>Math.min(middle+room,Math.max(middle-room,v))
+  view.x=clamp(view.x,x+w/2,w/2)
+  view.y=clamp(view.y,y+h/2,h/2)
+  $('#board').setAttribute('viewBox',[view.x-w/2/view.k,view.y-h/2/view.k,w/view.k,h/view.k].join(' '))
+  document.body.toggleAttribute('data-moved',Math.abs(view.k-1)>.01||Math.hypot(view.x-x-w/2,view.y-y-h/2)>4)
+}
+function fit(){
+  view={x:base[0]+base[2]/2,y:base[1]+base[3]/2,k:1}
+  look()
+}
+// The point under the cursor stays where it is.
+function zoom(factor,clientX,clientY){
+  const p=new DOMPoint(clientX,clientY).matrixTransform($('#board').getScreenCTM().inverse())
+  const k=Math.min(5,Math.max(.7,view.k*factor)),ratio=view.k/k
+  view={x:p.x+(view.x-p.x)*ratio,y:p.y+(view.y-p.y)*ratio,k}
+  look()
+}
+// Centre of the pressed fingers and the distance between two of them.
+function middle(){
+  const list=[...fingers.values()],n=list.length
+  return {x:total(list.map(p=>p.x))/n,y:total(list.map(p=>p.y))/n,size:n===2?Math.hypot(list[0].x-list[1].x,list[0].y-list[1].y):0}
 }
 
 /* Dice */
@@ -497,7 +581,7 @@ async function perform(action,el){
   if(verb==='create'||verb==='solo'){const name=enter();return name&&send('create',{name,solo:verb==='solo'})}
   if(verb==='join'){const name=enter();return name&&send('join',{name})}
   if(verb==='claim'||verb==='auto'||verb==='remove'||verb==='steal')return send(verb,{id:+a,...(verb==='remove'?{name:g.players[a].name}:{})})
-  if(verb==='map')return send('random',{big:a==='big'})
+  if(verb==='map')return send('random',{shape:a})
   if(verb==='upload')return upload()
   if(verb==='open')return send('open',{file:state.maps[a]})
   if(verb==='set')return send('settings',{name:a,value:+b})
@@ -507,6 +591,11 @@ async function perform(action,el){
   }
   if(verb==='mode'){mode=a==='off'||mode===a?null:a;chosen='';tray=null;return render()}
   if(verb==='trade'){tray=tray?null:{kind:'trade',give:none(),want:none()};mode=null;return render()}
+  if(verb==='fit')return fit()
+  if(verb==='pause'||verb==='resume')return send('pause',{on:verb==='pause'})
+  if(verb==='buy'&&g.players[me].finds){cover=new Set(lacks(g.players[me]));return openDialog('buy')}
+  if(verb==='cover'){cover.has(+a)?cover.delete(+a):cover.add(+a);return openDialog('buy')}
+  if(verb==='pay'){$('dialog').close();return send('buy',{use:[...cover]})}
   if(verb==='sound'){silent=!silent;memory.set('silent',silent?'yes':'no');mute(silent);if(!silent)play('gain');return render()}
   if(verb==='tray'){tray=null;return render()}
   if(verb==='add'){
@@ -556,18 +645,71 @@ document.addEventListener('keydown',e=>{
   if(e.target.id==='nick'&&e.key==='Enter')$('#lobby .main').click()
   if(e.key==='Escape'&&(mode||tray)&&!$('dialog').open&&tray?.kind!=='discard'){tray=null;mode=null;chosen='';if(g)render()}
 })
+document.addEventListener('scroll',e=>{
+  const el=e.target
+  if(el.matches?.('.log'))el.reading=el.scrollHeight-el.scrollTop-el.clientHeight>30
+},true)
+document.fonts.ready.then(newest)
+addEventListener('resize',newest)
+document.addEventListener('input',e=>{
+  if(e.target.id==='size'){sizing=true;return showSize()}
+  if(e.target.id!=='dot')return
+  dot=Number(e.target.value)
+  memory.set('dot',dot)
+  showDot()
+  clearTimeout(previewing)
+  previewing=setTimeout(()=>{previewing=0;render()},3000)
+  render()
+})
+document.addEventListener('change',async e=>{
+  if(e.target.id!=='size')return
+  await send('random',{shape:g.shape||'land',size:+e.target.value})
+  sizing=false
+  showSize()
+})
+$('#board').addEventListener('wheel',e=>{
+  e.preventDefault()
+  zoom(Math.exp(-e.deltaY*(e.deltaMode===1?.05:e.ctrlKey?.01:.0016)),e.clientX,e.clientY)
+},{passive:false})
+$('#board').addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button>1)return
+  if(e.button===1)e.preventDefault()
+  if(!fingers.size)dragged=false
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY})
+})
+addEventListener('pointermove',e=>{
+  const p=fingers.get(e.pointerId)
+  if(!p)return
+  const before=middle()
+  // A small tremble is still a click.
+  if(!dragged&&fingers.size===1&&Math.hypot(e.clientX-p.x0,e.clientY-p.y0)<6)return
+  if(!dragged){dragged=true;document.body.dataset.drag=''}
+  p.x=e.clientX
+  p.y=e.clientY
+  const after=middle(),scale=$('#board').getScreenCTM().a
+  view.x-=(after.x-before.x)/scale
+  view.y-=(after.y-before.y)/scale
+  if(before.size&&after.size)zoom(after.size/before.size,after.x,after.y)
+  else look()
+})
+for(const type of ['pointerup','pointercancel'])addEventListener(type,e=>{
+  if(!fingers.delete(e.pointerId)||fingers.size)return
+  delete document.body.dataset.drag
+  // The click that ends a drag arrives right after this event.
+  setTimeout(()=>{dragged=false})
+})
+$('#board').addEventListener('click',e=>{if(dragged)e.stopPropagation()},true)
 let lastTick=0
 setInterval(()=>{
   const el=$('#clock'),left=Math.max(0,Math.ceil((endsAt-performance.now())/1000))
   el.hidden=!endsAt||!playing()
   el.textContent=Math.floor(left/60)+':'+String(left%60).padStart(2,'0')
-  el.classList.toggle('late',left<=10)
+  // The roll has only five seconds, so it neither ticks nor turns red until the very end.
+  const rolls=playing()&&g.mustRoll&&!g.setup&&!settling()
+  el.classList.toggle('late',left<=(rolls?2:10))
   // The last ten seconds tick for whoever has to hurry.
   const hurry=playing()&&(g.discards[me]||!g.discards.some(Boolean)&&g.turn===me)
-  if(endsAt&&hurry&&!rolling&&left&&left<=10&&left!==lastTick){
-    play(left%2?'tock':'tick')
-    if(left<=5)setTimeout(play,500,left%2?'tock':'tick')
-  }
+  if(endsAt&&hurry&&!rolls&&!rolling&&left&&left<=10&&left!==lastTick)play(left%2?'tock':'tick')
   lastTick=left
 },250)
 addEventListener('resize',()=>{if(g)document.documentElement.style.setProperty('--dock',$('#dock').offsetHeight+'px')})

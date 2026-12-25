@@ -98,3 +98,18 @@ test('партия переживает сохранение после кажд
   }
   finished(g)
 })
+
+for(const settings of [{jungle:1,harbor:1},{river:1,friendly:1},{river:1,harbor:1,friendly:1},{jungle:1,friendly:1}])test('дополнения '+Object.keys(settings).join(', ')+': партии доигрываются',()=>{
+  for(let k=0;k<12;k++)play(botGame(2+k%5,settings),k%2)
+})
+
+for(const shape of ['lake','isles','land'])test('карта '+shape+' разных размеров: партии доигрываются',()=>{
+  for(const [n,size] of [[2],[4],[6],[3,4],[6,5]])for(let k=0;k<2;k++){
+    const g=room('Я')
+    g.players[0].auto=true
+    for(let i=1;i<n;i++)act(g,0,{op:'bot'})
+    act(g,0,{op:'random',shape,size})
+    act(g,0,{op:'start'})
+    play(g,k%2)
+  }
+})

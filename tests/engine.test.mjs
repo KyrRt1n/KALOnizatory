@@ -6,7 +6,7 @@ import {roll} from '../economy.mjs'
 import {refresh} from '../cards.mjs'
 import {RuleError,total} from '../util.mjs'
 import {parseMap,writeMap,geo} from '../public/geo.mjs'
-import {names,points,graph,defaultBoard,islands,spots,rate,costs,piecesLeft,defaults,ranges} from '../public/rules.mjs'
+import {names,points,graph,defaultBoard,islands,spots,rate,costs,piecesLeft,defaults,ranges,jungle,river,riverPath,capacity} from '../public/rules.mjs'
 import {botStep,botPending,botMove} from '../bots.mjs'
 
 // Expected values come from the printed Catan rules. Resources are looked up by name, not by position.
@@ -128,7 +128,7 @@ describe('карта',()=>{
   test('битая карта отклоняется понятным сообщением',()=>{
     const g=room('Я')
     const put=x=>text.replace('F05',x)
-    for(const bad of [undefined,null,5,'','a\nb','я'.repeat(9000),put('W05'),put(''),put('F5'),put('F005'),put('F07'),put('F13'),put('F00'),put('F'),put('D00'),
+    for(const bad of [undefined,null,5,'','a\nb','я'.repeat(9000),put('X05'),put(''),put('F5'),put('F005'),put('F07'),put('F13'),put('F00'),put('F'),put('D00'),
       text.replace('D00','F04'),text.replace('S * * C','S * *'),text.replace('S * * C','B * * C'),text.replace('Проба','<b>')])refuse(g,0,{op:'load',text:bad})
   })
 })
@@ -173,7 +173,7 @@ describe('лобби',()=>{
   test('настройки стола: только ведущий, до старта, в допустимых пределах',()=>{
     const g=room('Аня')
     join(g,'Боря')
-    assert.deepEqual(g.settings,{hand:7,goal:10,timer:90})
+    assert.deepEqual(g.settings,{...defaults,hand:7,goal:10,timer:90})
     const set=(name,value)=>({op:'settings',name,value})
     refuse(g,1,set('goal',8))
     for(const name of ['hand','goal'])for(const value of [ranges[name][0]-1,ranges[name][1]+1,7.5,'8',null,undefined])refuse(g,0,set(name,value))
@@ -184,7 +184,7 @@ describe('лобби',()=>{
       assert.equal(g.settings[name],value)
     }
     act(g,0,{op:'start'})
-    assert.deepEqual(g.settings,{hand:9,goal:12,timer:300})
+    assert.deepEqual(g.settings,{...defaults,hand:9,goal:12,timer:300})
     refuse(g,0,set('goal',5))
     assert.deepEqual(room('Другая').settings,defaults,'настройки одной комнаты не меняют другую')
   })
@@ -1080,28 +1080,218 @@ test('автоматическая большая карта уменьшает�
     const g=room('Аня')
     for(let k=0;k<4;k++)act(g,0,{op:'bot'})
     assert.equal(g.map.length,37)
-    if(chosen){act(g,0,{op:'random',big:false});act(g,0,{op:'random',big:true});g.custom='size'}
+    if(chosen)act(g,0,{op:'random',shape:'land',size:4})
     act(g,0,{op:'remove',id:4})
-    assert.equal(g.map.length,chosen?37:19)
+    assert.equal(g.map.length,chosen?61:19)
   }
 })
 
-test('случайная карта: одинаковые участки не соседи, числа разбросаны',()=>{
+test('случайная карта: пары и редкие тройки одинаковых участков, без больших полей',()=>{
   const near=(a,b)=>Math.max(Math.abs(a.q-b.q),Math.abs(a.r-b.r),Math.abs(a.q+a.r-b.q-b.r))===1
-  const seen=new Set()
-  let twins=0,repeats=0
+  const seen=new Set(),sizes=[0,0,0,0]
   for(const radius of [2,3])for(let k=0;k<60;k++){
-    const {map}=defaultBoard(islands(radius))
+    const {map}=defaultBoard(islands(radius)),done=new Set()
     seen.add(map.map(t=>t.type+':'+t.number).join())
     map.forEach((a,i)=>map.slice(i+1).forEach(b=>{
       if(!near(a,b))return
-      assert.notEqual(a.type,b.type)
       assert(![a,b].every(t=>t.number===6||t.number===8))
-      if(a.number===b.number)twins++
+      assert.notEqual(a.number,b.number)
     }))
-    for(let type=0;type<5;type++){const n=map.filter(t=>t.type===type).map(t=>t.number);repeats+=n.length-new Set(n).size}
+    for(const t of map){
+      if(done.has(t))continue
+      const field=[t]
+      done.add(t)
+      for(const a of field)for(const b of map)if(b.type===t.type&&near(a,b)&&!done.has(b)){done.add(b);field.push(b)}
+      assert(field.length<=3,'поле из '+field.length)
+      sizes[field.length]++
+    }
+    for(let type=0;type<5;type++){const n=map.filter(t=>t.type===type).map(t=>t.number);assert.equal(n.length,new Set(n).size)}
   }
   assert.equal(seen.size,120)
-  assert.equal(twins,0)
-  assert.equal(repeats,0)
+  assert(sizes[2]>150&&sizes[3]>30,'карты слишком ровные: '+sizes)
+})
+
+/* Expansions */
+const ready=(settings,n=3)=>{
+  const g=room('Аня')
+  for(let i=1;i<n;i++)join(g,'Игрок '+i)
+  for(const [name,value] of Object.entries(settings))act(g,0,{op:'settings',name,value})
+  act(g,0,{op:'start'})
+  return g
+}
+const settled=g=>{while(g.setup)act(g,g.turn,{op:'build',kind:g.setup.site===null?'vertex':'edge',index:spots(g,g.turn,g.setup.site===null?'house':'road')[0]})}
+test('джунгли: находки по числу, грабитель их закрывает, ими платят за гэмблу',()=>{
+  const g=ready({jungle:1}),{tile,number}=jungle(g),{vertices}=graph(g.map)
+  assert.equal(g.map[tile].type,5)
+  assert(number!==7&&!g.map.some((t,i)=>i!==tile&&t.number===number&&graph(g.map).edges.some(e=>e.tiles.includes(i)&&e.tiles.includes(tile))))
+  settled(g)
+  g.houses.fill(null)
+  const [a,b]=vertices.flatMap((v,i)=>v.tiles.includes(tile)?[i]:[]).filter((_,i)=>i===0||i===2)
+  g.houses[a]={owner:0,city:false};g.houses[b]={owner:1,city:true}
+  const dice=[Math.max(1,number-6),number-Math.max(1,number-6)]
+  g.robber=tile;roll(g,dice)
+  assert.deepEqual(g.players.map(p=>p.finds),[0,0,0])
+  g.robber=(tile+1)%19;g.mustRoll=true;roll(g,dice)
+  assert.deepEqual(g.players.map(p=>p.finds),[1,2,0])
+  g.turn=1;g.players[1].bag=[0,1,0,0,0]
+  refuse(g,1,{op:'buy'})
+  refuse(g,1,{op:'buy',use:[2]})
+  refuse(g,1,{op:'buy',use:[2,2]})
+  refuse(g,1,{op:'buy',use:[0,2]})
+  refuse(g,1,{op:'buy',use:[1,2,4]})
+  act(g,1,{op:'buy',use:[2,4]})
+  assert.equal(g.players[1].finds,0)
+  assert.deepEqual(g.players[1].bag,[0,0,0,0,0])
+  assert.equal(g.players[1].dev.length,1)
+})
+test('большая река: русло есть, берега закрыты на старте, прииск даёт очко',()=>{
+  for(let k=0;k<20;k++){
+    const g=ready({river:1},k%2?5:3),path=river(g),{vertices}=graph(g.map)
+    assert.deepEqual(path.map(i=>g.map[i].type),[1,0,5])
+    assert(spots(g,g.turn,'house').every(v=>!vertices[v].tiles.some(t=>path.includes(t))))
+    settled(g)
+    const before=points(g,0),v=vertices.findIndex((p,i)=>p.tiles.includes(path[2])&&!g.houses[i])
+    g.houses[v]={owner:0,city:false}
+    assert.equal(points(g,0),before+2)
+  }
+  const g=room('Аня')
+  act(g,0,{op:'settings',name:'jungle',value:1})
+  act(g,0,{op:'settings',name:'river',value:1})
+  assert.equal(g.settings.jungle,0)
+  act(g,0,{op:'settings',name:'jungle',value:1})
+  assert.equal(g.settings.river,0)
+  act(g,0,{op:'settings',name:'river',value:1})
+  let flat=islands(2)
+  while(riverPath(flat))flat=islands(2)
+  const board=defaultBoard(flat)
+  act(g,0,{op:'load',text:writeMap({title:'Т',description:'о',map:board.map,ports:board.ports})})
+  assert.equal(g.settings.river,0)
+  refuse(g,0,{op:'settings',name:'river',value:1})
+})
+test('хозяин гавани: три очка портов, титул переходит только при превышении',()=>{
+  const g=ready({harbor:1}),{edges}=graph(g.map)
+  settled(g)
+  g.houses.fill(null)
+  const at=g.ports.map(p=>edges[p.edge].a)
+  g.houses[at[0]]={owner:0,city:true};refresh(g)
+  assert.equal(g.harbor,null)
+  g.houses[at[1]]={owner:0,city:false};refresh(g)
+  assert.equal(g.harbor,0)
+  assert.equal(points(g,0),5)
+  g.houses[at[2]]={owner:1,city:true};g.houses[at[3]]={owner:1,city:false};refresh(g)
+  assert.equal(g.harbor,0)
+  g.houses[at[3]].city=true;refresh(g)
+  assert.equal(g.harbor,1)
+  assert.equal(points(g,0),3)
+})
+test('добрый грабитель не встаёт к тем, у кого два открытых очка',()=>{
+  const g=ready({friendly:1}),{vertices}=graph(g.map)
+  settled(g)
+  g.houses.fill(null)
+  g.houses[0]={owner:1,city:false}
+  Object.assign(g,{turn:0,mustRoll:false,moveRobber:true})
+  g.players[1].vp=3
+  const tile=vertices[0].tiles[0]
+  g.robber=g.map.findIndex((_,i)=>i!==tile)
+  refuse(g,0,{op:'robber',tile})
+  g.houses[10]={owner:1,city:true}
+  act(g,0,{op:'robber',tile})
+  assert.equal(g.robber,tile)
+})
+
+test('вода: ни ресурса, ни грабителя, строить только на берегу, порты у моря',()=>{
+  const text='Т\nо\nF09 S04 P10\nC05 M08 F03 S11\nP06 M02 W00 C09 P04\nS10 W F06 M05\nC08 P03 D00'
+  const board=parseMap(text),{vertices,edges,coast,coasts}=geo(board.map)
+  assert.equal(board.map.filter(t=>t.type===6&&t.number===null).length,2)
+  assert.equal(coasts.length,2)
+  assert(vertices.every(v=>v.tiles.length)&&edges.every(e=>e.tiles.length))
+  assert.equal(coast.length,30)
+  assert(board.ports.every(p=>edges[p.edge].sea))
+  assert.deepEqual(parseMap(writeMap(board)),board)
+  const g=ready({})
+  settled(g)
+  const wet=board.map.findIndex(t=>t.type===6)
+  Object.assign(g,{map:board.map,robber:board.map.findIndex(t=>t.type===5),turn:0,mustRoll:false,moveRobber:true})
+  refuse(g,0,{op:'robber',tile:wet})
+  assert.throws(()=>parseMap('Т\nо\nF W W\nW W W W\nW W D W W\nW W W W\nW W W'),/воды/)
+  const bare=defaultBoard(parseMap('Т\nо\nF S P\nC M F S\nP M W C P\nS W F M\nC P D').map)
+  assert(bare.map.every(t=>t.type>=5?t.number===null:t.number>1))
+})
+
+test('пауза: ставит и снимает любой, остальное ждёт',()=>{
+  const g=ready({})
+  settled(g)
+  const id=g.turn,other=(id+1)%3
+  act(g,other,{op:'pause',on:true})
+  assert.equal(g.paused,other)
+  refuse(g,id,{op:'roll'})
+  refuse(g,id,{op:'end'})
+  act(g,(id+2)%3,{op:'pause',on:false})
+  assert.equal(g.paused,null)
+  act(g,id,{op:'roll'})
+  act(g,other,{op:'pause',on:true})
+  act(g,0,{op:'again'})
+  assert.equal(g.paused,null)
+})
+test('не бросил вовремя: кубики бросаются сами, ход остаётся за игроком',()=>{
+  const g=ready({})
+  settled(g)
+  const {turn,serial}=g
+  expire(g)
+  assert.equal(g.mustRoll,false)
+  assert.deepEqual([g.turn,g.serial],[turn,serial])
+})
+
+test('порты не накладываются друг на друга ни на одной карте',()=>{
+  const maps=fs.readdirSync('maps').filter(f=>f.endsWith('.kal')).map(f=>parseMap(fs.readFileSync('maps/'+f,'utf8')))
+  for(const {map,ports} of [...maps,...[2,3,4,5].flatMap(n=>['land','lake','isles'].map(shape=>defaultBoard(islands(n,n%2>0,shape))))]){
+    const {edges,vertices}=geo(map),at=ports.map(({edge})=>{const p=vertices[edges[edge].a],q=vertices[edges[edge].b];return [(p.x+q.x)/2+(q.y-p.y)*.78,(p.y+q.y)/2+(p.x-q.x)*.78]})
+    at.forEach(([x,y],i)=>at.slice(0,i).forEach(([u,v])=>assert(Math.hypot(x-u,y-v)>=44)))
+  }
+})
+
+test('острова, озёра и архипелаги всех размеров',()=>{
+  const near=(a,b)=>Math.max(Math.abs(a.q-b.q),Math.abs(a.r-b.r),Math.abs(a.q+a.r-b.q-b.r))===1
+  for(const radius of [2,3,4,5])for(const shape of ['land','lake','isles'])for(let k=0;k<6;k++){
+    const board=defaultBoard(islands(radius,k%2>0,shape)),{map}=board,where=shape+' '+radius
+    const dry=map.filter(t=>t.type!==6),done=new Set()
+    assert.equal(map.length,3*radius*(radius+1)+1)
+    assert.equal(map.filter(t=>t.type===5).length,1)
+    if(k%2)assert(riverPath(map),where)
+    let parts=0
+    for(const same of [()=>true,(a,b)=>a.type===b.type]){
+      done.clear()
+      for(const t of dry){
+        if(done.has(t))continue
+        const field=[t]
+        done.add(t)
+        for(const a of field)for(const b of dry)if(same(a,b)&&near(a,b)&&!done.has(b)){done.add(b);field.push(b)}
+        if(same.length)assert(field.length<=3,where+': поле из '+field.length)
+        else parts++
+      }
+    }
+    assert.equal(parts,shape==='isles'?radius:1,where)
+    assert.equal(geo(map).coasts.length,shape==='land'?1:shape==='lake'?2:radius,where)
+    for(const a of dry)for(const b of dry)if(near(a,b))assert(![a,b].every(t=>t.number===6||t.number===8),where)
+    assert.deepEqual(parseMap(writeMap({title:'Т',description:'о',map,ports:board.ports})).map,map)
+  }
+})
+test('выбор карты: тип отдельно от размера, без выбора размер подходит всем',()=>{
+  const g=room('Аня'),pick=b=>act(g,0,{op:'random',...b}),size=()=>g.map.length
+  pick({shape:'isles'})
+  assert.deepEqual([g.shape,size(),g.custom],['isles',37,false])
+  pick({shape:'isles',size:5})
+  assert.deepEqual([size(),g.custom],[91,'size'])
+  pick({shape:'lake'})
+  assert.deepEqual([g.shape,size()],['lake',91])
+  pick({shape:'lake',size:2})
+  assert.deepEqual([size(),g.custom],[19,false])
+  for(const b of [{},{shape:'moon'},{shape:'toString'},{shape:'land',size:6},{shape:'land',size:'3'}])refuse(g,0,{op:'random',...b})
+  pick({shape:'isles'})
+  for(let k=0;k<5;k++){act(g,0,{op:'bot'});assert(capacity(g)>=g.players.length)}
+  act(g,0,{op:'load',text:'Т\nо\nW W W\nW F S W\nW C D P W\nW M F W\nW W W'})
+  assert.equal(capacity(g),3)
+  refuse(g,0,{op:'start'})
+  pick({shape:'isles',size:4})
+  act(g,0,{op:'start'})
 })

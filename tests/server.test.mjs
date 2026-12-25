@@ -148,9 +148,9 @@ test('settings are checked and visible to guests, maps are saved and opened from
   for(const [name,value] of [['goal',99],['hand','9'],['timer',61],['__proto__',7],['constructor',7]])await post(true,{op:'settings',name,value},400)
   let s=await post(true,{op:'save'})
   assert.deepEqual(s.maps,['Карта 1.kal'])
-  assert.deepEqual(s.game.settings,{hand:9,goal:12,timer:60})
+  assert.deepEqual(s.game.settings,{hand:9,goal:12,timer:60,jungle:0,river:0,harbor:0,friendly:0})
   const map=s.game.map
-  await post(true,{op:'random',big:true})
+  await post(true,{op:'random',shape:'isles',size:4})
   s=await post(true,{op:'open',file:'Карта 1.kal'})
   assert.deepEqual(s.game.map,map)
   fs.writeFileSync(path.join(dir,'secret.kal'),'x')
@@ -183,4 +183,26 @@ test('the host can stop a game and bring everyone back to the lobby',async t=>{
   assert.deepEqual(s.game.map,map)
   assert.equal((await post(false,{op:'poll',invite:code,key:a.key})).id,1)
   assert.equal((await post(true,{op:'start'})).game.phase,'play')
+})
+
+test('five seconds for the roll, then the turn clock, and a pause stops both',async t=>{
+  const {post,invite}=await table(t,{second:40})
+  await post(true,{op:'create',name:'Ведущий'})
+  const code=invite(),a=await post(false,{op:'join',name:'Гость',invite:code}),guest={invite:code,key:a.key}
+  await post(true,{op:'settings',name:'timer',value:30})
+  let s=await post(true,{op:'start'})
+  const until=async(ok,label)=>{for(let k=0;k<400;k++){s=await post(true,{op:'poll'});if(ok(s))return;await new Promise(r=>setTimeout(r,10))}assert.fail(label)}
+  await until(s=>!s.game.setup,'setup runs out by itself')
+  await until(s=>s.game.mustRoll&&!s.game.moveRobber,'a roll is due')
+  assert(s.left<=200,'only five seconds to roll: '+s.left)
+  const {serial,rollId}=s.game
+  await post(false,{op:'pause',on:true,...guest})
+  await new Promise(r=>setTimeout(r,500))
+  s=await post(true,{op:'poll'})
+  assert.equal(s.game.paused,1)
+  assert.equal(s.game.rollId,rollId)
+  await post(true,{op:'roll'},400)
+  await post(true,{op:'pause',on:false})
+  await until(s=>s.game.rollId>rollId,'the dice roll by themselves')
+  assert.equal(s.game.serial,serial)
 })

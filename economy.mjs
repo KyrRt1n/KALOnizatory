@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto'
-import {graph,names,rate,bankDeal,blocked} from './public/rules.mjs'
+import {graph,names,rate,bankDeal,blocked,jungle,robberTiles} from './public/rules.mjs'
 import {check,log,pay,total,empty,covers,isCards,token} from './util.mjs'
 
 // {0:2} is two cards of resource 0. The client draws it as an icon.
@@ -20,10 +20,11 @@ export function roll(g,dice=[randomInt(1,7),randomInt(1,7)]){
     g.moveRobber=!g.discards.some(Boolean)
     return
   }
-  const {vertices}=graph(g.map)
+  const {vertices}=graph(g.map),wild=jungle(g),finds=g.players.map(()=>0)
   g.houses.forEach((h,v)=>{
     if(h)for(const tile of vertices[v].tiles){
       const t=g.map[tile]
+      if(tile===wild?.tile&&tile!==g.robber&&wild.number===sum)finds[h.owner]+=h.city?2:1
       if(tile!==g.robber&&t.type<5&&t.number===sum)g.yields[h.owner][t.type]+=h.city?2:1
     }
   })
@@ -37,6 +38,11 @@ export function roll(g,dice=[randomInt(1,7),randomInt(1,7)]){
   g.yields.forEach((cards,i)=>{
     pay(g.bank,g.players[i].bag,cards)
     if(total(cards))log(g,i,g.players[i].name+' получает '+list(cards))
+  })
+  finds.forEach((n,i)=>{
+    if(!n)return
+    g.players[i].finds+=n
+    log(g,i,g.players[i].name+' находит в джунглях: '+n)
   })
   if(g.shortage.length)log(g,-1,'В банке не хватило: '+g.shortage.map(i=>names[i].toLowerCase()).join(', '))
 }
@@ -66,7 +72,8 @@ export function robberAction(g,id,b){
   check(id===g.turn,'Сейчас ход другого игрока')
   if(g.moveRobber){
     check(b.op==='robber','Сначала перемести грабителя')
-    check(Number.isInteger(b.tile)&&g.map[b.tile]&&g.robber!==b.tile,'Выбери другой участок')
+    check(Number.isInteger(b.tile)&&g.map[b.tile]&&g.map[b.tile].type!==6&&g.robber!==b.tile,'Выбери другой участок')
+    check(robberTiles(g).includes(b.tile),'Добрый грабитель не трогает тех, у кого всего 2 очка')
     g.robber=b.tile
     g.moveRobber=false
     log(g,id,p.name+' перемещает грабителя')

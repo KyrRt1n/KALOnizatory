@@ -4,9 +4,12 @@ let ctx=null,out=null,noise=null,muted=false
 export function setup(context){
   ctx=context
   out=ctx.createGain()
-  out.gain.value=muted?0:.6
-  const limiter=ctx.createDynamicsCompressor()
-  out.connect(limiter)
+  out.gain.value=muted?0:.42
+  const limiter=ctx.createDynamicsCompressor(),warm=ctx.createBiquadFilter()
+  warm.type='lowpass'
+  warm.frequency.value=3800
+  out.connect(warm)
+  warm.connect(limiter)
   limiter.connect(ctx.destination)
   noise=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate)
   const data=noise.getChannelData(0)
@@ -19,7 +22,7 @@ export function unlock(){
 }
 export function mute(value){
   muted=value
-  if(out)out.gain.value=muted?0:.6
+  if(out)out.gain.value=muted?0:.42
 }
 
 function envelope(at,length,volume,attack=.003){
@@ -50,25 +53,27 @@ function hiss(delay,length,volume,frequency,q=1,type='bandpass'){
   src.start(at,Math.random()*.5)
   src.stop(at+length+.02)
 }
-const knock=(delay,pitch,volume=.8)=>{tone(delay,pitch,.13,volume,{to:pitch*.55,type:'triangle'});hiss(delay,.05,volume*.7,pitch*7,1.5)}
-const bell=(delay,pitch,length=.9,volume=.35)=>{tone(delay,pitch,length,volume);tone(delay,pitch*2.76,length*.5,volume*.3);tone(delay,pitch*2,length*.7,volume*.25)}
+const knock=(delay,pitch,volume=.6)=>{tone(delay,pitch,.14,volume,{to:pitch*.7,attack:.004});hiss(delay,.035,volume*.25,pitch*4,.8)}
+const bell=(delay,pitch,length=.9,volume=.25)=>{tone(delay,pitch,length,volume,{attack:.008});tone(delay,pitch*2,length*.5,volume*.16,{attack:.008})}
+// A wooden bar: short, round, without a sharp edge.
+const bar=(delay,pitch,volume=.3,length=.3)=>{tone(delay,pitch,length,volume,{attack:.006});tone(delay,pitch*3,length*.25,volume*.12,{attack:.006})}
 
 export const sounds={
   // Two dice bounce ever faster and settle.
-  dice(){[0,.13,.24,.33,.46,.54,.6,.72,.8,.86,.9].forEach((t,i)=>knock(t+Math.random()*.02,520+Math.random()*420,.75-i*.05))},
-  road(){knock(0,190,.9);hiss(.02,.18,.25,900,.8);knock(.14,240,.6)},
-  house(){knock(0,330,.8);knock(.16,350,.8);knock(.32,430,.95)},
-  city(){[0,.13,.26,.39].forEach((t,i)=>knock(t,260+i*50,.8));[523,659,784].forEach((p,i)=>bell(.55+i*.09,p,1.1,.3))},
-  gain(){[659,880].forEach((p,i)=>tone(i*.07,p,.22,.32,{type:'triangle'}))},
-  card(){hiss(0,.22,.5,2600,.7);[587,740,988].forEach((p,i)=>tone(.12+i*.06,p,.18,.22,{type:'triangle'}))},
-  coins(){[1870,2350,2093].forEach((p,i)=>bell(i*.08,p,.3,.2))},
-  offer(){tone(0,494,.14,.35,{type:'triangle'});tone(.13,740,.22,.35,{type:'triangle'})},
-  robber(){tone(0,150,.7,.8,{to:46,type:'sawtooth',attack:.02});hiss(0,.5,.4,300,.7);knock(.45,85,1)},
-  turn(){bell(0,659,.7,.4);bell(.17,988,1.1,.4)},
-  tick(){tone(0,1500,.035,.5,{type:'square'});hiss(0,.03,.5,4200,2)},
-  tock(){tone(0,1050,.04,.5,{type:'square'});hiss(0,.03,.5,3000,2)},
-  late(){tone(0,196,.5,.5,{type:'square',to:147});tone(0,98,.5,.4,{type:'sawtooth'})},
-  win(){[523,659,784,1047].forEach((p,i)=>{tone(i*.14,p,.3,.35,{type:'square'});bell(i*.14,p,.6,.25)});[523,659,784,1047].forEach(p=>bell(.62,p,2,.25))}
+  dice(){[0,.14,.26,.36,.49,.58,.65,.77,.85].forEach((t,i)=>knock(t+Math.random()*.02,300+Math.random()*180,.5-i*.035))},
+  road(){knock(0,170,.6);knock(.14,205,.45)},
+  house(){knock(0,250,.5);knock(.16,265,.5);knock(.32,320,.55)},
+  city(){[0,.14,.28].forEach((t,i)=>knock(t,230+i*35,.5));[392,494,587].forEach((p,i)=>bell(.48+i*.1,p,1.1,.2))},
+  gain(){[523,659].forEach((p,i)=>bar(i*.08,p,.22))},
+  card(){hiss(0,.16,.16,1500,.6);[440,554,659].forEach((p,i)=>bar(.1+i*.07,p,.18))},
+  coins(){[880,1047].forEach((p,i)=>bell(i*.09,p,.35,.14))},
+  offer(){bar(0,440,.25);bar(.14,587,.25)},
+  robber(){tone(0,120,.6,.42,{to:78,type:'triangle',attack:.04});knock(.38,95,.5)},
+  turn(){bell(0,523,.8,.24);bell(.18,784,1,.22)},
+  tick(){bar(0,620,.13,.09)},
+  tock(){bar(0,520,.13,.09)},
+  late(){bar(0,440,.26,.4);bar(.18,349,.26,.55)},
+  win(){[392,494,587,784].forEach((p,i)=>bar(i*.15,p,.28,.45));[392,494,587,784].forEach(p=>bell(.66,p,2,.16))}
 }
 export function play(name){
   if(!ctx||muted||ctx.state!=='running'||document.hidden&&!['turn','offer','tick','tock','win'].includes(name))return

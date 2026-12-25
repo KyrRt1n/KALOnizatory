@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto'
-import {graph,points,costs,piecesLeft,spots} from './public/rules.mjs'
+import {graph,points,costs,piecesLeft,spots,portPoints} from './public/rules.mjs'
 import {check,log,pay,covers,isResource} from './util.mjs'
 
 const decks=[{knight:14,roads:2,plenty:2,monopoly:2,vp:5},{knight:20,roads:3,plenty:3,monopoly:3,vp:5}]
@@ -11,7 +11,7 @@ export function initCards(g){
     const j=randomInt(i+1)
     ;[g.deck[i],g.deck[j]]=[g.deck[j],g.deck[i]]
   }
-  for(const p of g.players)Object.assign(p,{dev:[],vp:0,knights:0,length:0})
+  for(const p of g.players)Object.assign(p,{dev:[],vp:0,knights:0,length:0,finds:0,ports:0})
 }
 
 export function cardAction(g,id,b){
@@ -19,8 +19,13 @@ export function cardAction(g,id,b){
   if(b.op==='buy'){
     check(!g.mustRoll,'Сначала брось кубики')
     check(g.deck.length,'Гэмбла закончилась')
-    check(covers(p.bag,costs.card),'Нужны камень, зерно и овцы')
-    pay(p.bag,g.bank,costs.card)
+    // Finds from the jungle may stand in for any of the three resources.
+    const use=b.use??[]
+    check(Array.isArray(use)&&new Set(use).size===use.length&&use.every(i=>isResource(i)&&costs.card[i])&&use.length<=(p.finds||0),'Столько находок у тебя нет')
+    const cost=costs.card.map((n,i)=>use.includes(i)?0:n)
+    check(covers(p.bag,cost),'Нужны камень, зерно и овцы')
+    pay(p.bag,g.bank,cost)
+    if(use.length)p.finds-=use.length
     const type=g.deck.pop()
     p.dev.push({type,bought:g.serial})
     if(type==='vp')p.vp++
@@ -99,6 +104,10 @@ export function refresh(g){
   g.players.forEach((p,i)=>p.length=lengthOfRoad(g,i,geo))
   title(g,'longest','length',5,'Самая длинная дорога')
   title(g,'army','knights',3,'Самая большая армия')
+  if(g.settings.harbor){
+    g.players.forEach((p,i)=>p.ports=portPoints(g,i))
+    title(g,'harbor','ports',3,'Хозяин гавани')
+  }
   if(points(g,g.turn)>=g.settings.goal){
     g.phase='end'
     g.winner=g.turn

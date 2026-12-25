@@ -1,6 +1,6 @@
 import {act} from './game.mjs'
 import {refresh} from './cards.mjs'
-import {graph,costs,points,pips,rate,spots,piecesLeft} from './public/rules.mjs'
+import {graph,costs,points,pips,rate,spots,piecesLeft,jungle,river,robberTiles} from './public/rules.mjs'
 import {RuleError,total,empty,covers} from './util.mjs'
 
 // Bots see what a person at the table sees: their own cards, the board and how many cards others hold.
@@ -47,9 +47,12 @@ const income=(g,id)=>g.houses.reduce((all,h,v)=>h?.owner===id?sum(all,times(yiel
 
 // Worth of a settlement: production, resources not produced yet, ports.
 function site(g,v,inc){
-  const {edges}=graph(g.map),got=yieldAt(g,v)
+  const {vertices,edges}=graph(g.map),got=yieldAt(g,v)
   let score=got.reduce((n,k,i)=>n+(k?k*weight[i]+(inc[i]?0:2.5):0),0)
-  for(const {edge,give} of g.ports)if(edges[edge].a===v||edges[edge].b===v)score+=give===5?1.5:.5+.25*(inc[give]+got[give])
+  for(const {edge,give} of g.ports)if(edges[edge].a===v||edges[edge].b===v)score+=(give===5?1.5:.5+.25*(inc[give]+got[give]))+(g.settings.harbor?1:0)
+  const {tiles}=vertices[v],wild=jungle(g)
+  if(wild&&tiles.includes(wild.tile))score+=pips(wild.number)*.4
+  if(tiles.includes(river(g)?.[2]))score+=9
   return score
 }
 
@@ -91,9 +94,11 @@ function plans(real,id){
   const g=planning(real,id),{bag}=g.players[id],inc=income(g,id),list=[]
   const rates=empty().map((_,i)=>rate(g,id,i))
   const speed=inc.map((n,i)=>n+inc.reduce((s,k,j)=>s+(j===i?0:k/rates[j]),0))
+  // Finds pay for whatever a gambling card still lacks.
+  const use=lacking(bag,costs.card).flatMap((n,i)=>n?[i]:[]).slice(0,g.players[id].finds||0)
   const add=(kind,index,value,step,cost=step,n=1)=>{
     const wait=exchange(g,id,cost)?.3:lacking(bag,cost).reduce((s,d,i)=>s+(d?d*36/g.players.length/Math.max(speed[i],.5):0),0)
-    const op=kind==='card'?{op:'buy'}:{op:'build',kind:kind==='road'?'edge':'vertex',index}
+    const op=kind==='card'?{op:'buy',use}:{op:'build',kind:kind==='road'?'edge':'vertex',index}
     list.push({kind,op,n,step,cost,score:value/(1+wait)})
   }
   for(const v of spots(g,id,'city'))add('city',v,1.3+total(yieldAt(g,v))/12,costs.city)
@@ -101,7 +106,7 @@ function plans(real,id){
   if(piecesLeft(g,id).house)for(const t of targets(g,id))add('road',t.first,1+site(g,t.v,inc)/15,costs.road,sum(costs.house,times(costs.road,t.n)),t.n)
   const long=longest(g,id)
   if(long)add('road',long.edge,2,costs.road,times(costs.road,long.n),long.n)
-  if(g.deck.length)add('card',null,1.2,costs.card)
+  if(g.deck.length)add('card',null,1.2,costs.card.map((n,i)=>use.includes(i)?0:n))
   return list.sort((a,b)=>b.score-a.score)
 }
 
@@ -146,7 +151,7 @@ function moveRobber(g,id){
     if(h)for(const i of vertices[v].tiles)if(h.owner===id)score[i]-=1000
     else if(g.map[i].type<5)score[i]+=(pips(g.map[i].number)*(h.city?2:1)+(total(g.players[h.owner].bag)?1:0))*threat(g,h.owner,top)
   })
-  return {op:'robber',tile:best(g.map.map((_,i)=>i).filter(i=>i!==g.robber),i=>score[i])}
+  return {op:'robber',tile:best(robberTiles(g),i=>score[i])}
 }
 function answer(g,id,o){
   // The next goal still missing something: what is already in hand needs no help.
@@ -232,7 +237,7 @@ function plain(g,{id,offer}){
     let n=g.discards[id]
     return {op:'discard',cards:g.players[id].bag.map(have=>{const k=Math.min(have,n);n-=k;return k})}
   }
-  if(g.moveRobber)return {op:'robber',tile:g.robber?0:1}
+  if(g.moveRobber)return {op:'robber',tile:robberTiles(g)[0]}
   if(g.victims.length)return {op:'steal',id:g.victims[0]}
   if(g.freeRoads)return {op:'build',kind:'edge',index:spots(g,id,'road')[0]}
   return {op:g.mustRoll?'roll':'end'}

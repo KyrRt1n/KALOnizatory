@@ -6,6 +6,7 @@ import path from 'node:path'
 import {spawn} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {act,room,join,view,expire} from './game.mjs'
+import {blocked} from './public/rules.mjs'
 import {writeMap} from './public/geo.mjs'
 import {botStep,botPending} from './bots.mjs'
 import {check,token,log,RuleError} from './util.mjs'
@@ -61,23 +62,34 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
     waiting.add(wake)
     res.once('close',wake)
   })
+  const paused=()=>typeof g?.paused==='number'
   function automate(){
     clearTimeout(timer)
-    if(!g||g.phase!=='play'||!botPending(g))return
+    if(!g||g.phase!=='play'||paused()||!botPending(g))return
     const rolls=g.rollId
     timer=setTimeout(()=>{
       try{commit(botStep)}catch(e){console.error('Бот не смог сходить, пробуем ещё раз:',e);timer=setTimeout(automate,1000)}
     },testing?5:automate.rolls===rolls?1000:2600)
     automate.rolls=rolls
   }
-  // Turn clock. Discards after a seven get their own short clock while the turn waits.
+  // Turn clock. The roll has 5 seconds of its own, the turn is counted from the roll.
+  // Discards after a seven get their own short clock while the turn waits.
   function wind(){
     clearTimeout(alarm)
-    const limit=g?.settings.timer*second,now=Date.now()
+    const now=Date.now(),rolling=!!g&&g.phase==='play'&&!g.setup&&g.mustRoll&&!blocked(g)
+    const limit=rolling&&g.settings.timer?5*second:g?.settings.timer*second
+    if(paused()&&g.phase==='play'){
+      if(clock)clock.left??=Math.max(0,clock.until-now)
+      return
+    }
+    if(clock?.left!==undefined){
+      clock.until=now+Math.max(3*second,clock.left)
+      delete clock.left
+    }
     const human=i=>!g.players[i].bot&&!g.players[i].auto
     const discard=!!g?.discards.some(Boolean)
     if(!limit||g.phase!=='play'||!(discard?g.discards.some((n,i)=>n&&human(i)):human(g.turn))){clock=null;return}
-    const turn=[g.serial,g.setup?.step,g.setup?.site].join()
+    const turn=[g.serial,g.setup?.step,g.setup?.site,rolling?'roll':g.mustRoll].join()
     if(clock?.turn!==turn||clock.discard!==discard){
       const same=clock?.turn===turn
       if(discard)clock={turn,discard,until:now+Math.min(limit,30*second),rest:same?clock.until-now:limit}
@@ -244,7 +256,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
     const out={host,id,boot,seq}
     if(host)Object.assign(out,{status,active:!!(tunnel||download),url:link&&g?link+'/#'+g.invite:'',...(g?.phase==='lobby'?{maps:mapList()}:{})})
     else if(key&&id>=0)out.key=key
-    if(clock)out.left=Math.max(0,clock.until-Date.now())
+    if(clock)out.left=clock.left??Math.max(0,clock.until-Date.now())
     if(!g)return out
     if(id<0)return {...out,phase:g.phase,seats:g.players.map((p,i)=>({id:i,name:p.name,free:i>0&&!alive(p)}))}
     out.game=view(g,id)
