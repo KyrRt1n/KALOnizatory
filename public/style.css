@@ -249,7 +249,7 @@ dialog .bank{padding:14px 0 0}
   #players{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:4px 8px}
   .player{padding:3px 7px}
   #dock{overflow:auto}
-  #menu{bottom:2px}
+  #menu{bottom:2px}#last{bottom:38px}
   .hand{overflow:hidden}.card{height:62px;font-size:17px}.card .icon{width:18px;height:18px}.hand.dev .card{height:44px}.make button{min-height:50px}.act .btn{min-height:42px}
 }
 /* A short phone with a full table */
