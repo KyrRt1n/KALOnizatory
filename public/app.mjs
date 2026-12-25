@@ -5,11 +5,14 @@ import {play,unlock,mute} from './sound.mjs'
 const $=q=>document.querySelector(q)
 const esc=v=>String(v).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]))
 const paint=color=>`style="--color:${color}"`
+// White is unreadable on the yellow and the light green, those two carry dark ink.
+const res=i=>`style="--color:${resourceColors[i]};--on:${i===2||i===4?'#14213d':'#fff'}"`
 const total=a=>a.reduce((n,v)=>n+v,0)
 const count=(n,one,few,many)=>n+' '+(n%10===1&&n%100!==11?one:n%10>1&&n%10<5&&(n%100<10||n%100>20)?few:many)
 const none=()=>[0,0,0,0,0]
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches
 const touch=matchMedia('(pointer:coarse)').matches
+const small=matchMedia('(max-width:900px),(max-height:500px) and (max-width:1000px)')
 const invite=location.hash.slice(1)
 const memory={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}}
 document.body.insertAdjacentHTML('afterbegin',sprite)
@@ -19,7 +22,7 @@ mute(silent)
 let key=memory.get('seat-'+invite)||''
 let state=null,g=null,me=-1
 let mode=null,chosen='',tray=null,lit=0,gains=null,endsAt=0,fresh=new Set()
-let queued=null,rolling=false,busy=false,dialogName='',mapDrawn='',toastTimer,litTimer
+let queued=null,rolling=false,busy=false,busySince=0,dialogName='',mapDrawn='',toastTimer,litTimer
 const preview=defaultBoard()
 
 const cards={
@@ -35,22 +38,33 @@ const faces={knight:['Рыцарь','#14213d'],roads:['2 дороги','#8a5a2b'
 
 /* Small pieces of markup */
 const btn=(action,label,style='',disabled=false,extra='')=>`<button type="button" class="btn ${style}" data-do="${action}" ${disabled?'disabled':''} ${extra}>${label}</button>`
-const goods=list=>`<span class="goods">${list.map((n,i)=>n?`<span class="chip" ${paint(resourceColors[i])} title="${names[i]}">${icon('r'+i,20)}${n}</span>`:'').join('')}</span>`
+const goods=list=>`<span class="goods">${list.map((n,i)=>n?`<span class="chip" ${res(i)} title="${names[i]}">${icon('r'+i,20)}${n}</span>`:'').join('')}</span>`
 const price=(cost,bag)=>{
   const left=[...bag]
-  return `<span class="cost">${cost.flatMap((n,i)=>Array.from({length:n},()=>`<i class="${left[i]-->0?'':'miss'}" ${paint(resourceColors[i])}>${icon('r'+i,14)}</i>`)).join('')}</span>`
+  return `<span class="cost">${cost.flatMap((n,i)=>Array.from({length:n},()=>`<i class="${left[i]-->0?'':'miss'}" ${res(i)}>${icon('r'+i,14)}</i>`)).join('')}</span>`
 }
 const pipMap=[[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]]
 const face=n=>`<svg viewBox="0 0 88 88"><rect x="1" y="1" width="86" height="86" rx="12" fill="#fff" stroke="#c9d2df" stroke-width="2"/>${pipMap[n-1].map(i=>`<circle cx="${22+i%3*22}" cy="${22+Math.floor(i/3)*22}" r="8" fill="${n===1?'#d3202f':'#14213d'}"/>`).join('')}</svg>`
 const put=(q,html)=>{
   const el=typeof q==='string'?$(q):q
   if(el.html===html)return false
+  // Redrawing replaces the elements, so the keyboard focus and the log position are carried over.
+  const old=document.activeElement,held=old&&el.contains(old)?{...old.dataset,label:old.getAttribute('aria-label')}:null
+  const y=el.querySelector('.log')?.scrollTop
   el.innerHTML=el.html=html
+  if(y&&el.querySelector('.log'))el.querySelector('.log').scrollTop=y
+  if(held?.do||held?.spot){
+    const all=[...el.querySelectorAll('[data-do],[data-spot]')]
+    const next=all.find(x=>x.dataset.do===held.do&&x.dataset.spot===held.spot)||held.label&&all.find(x=>x.getAttribute('aria-label')===held.label)
+    next?.focus({preventScroll:true})
+  }
   return true
 }
-function toast(text){
+const toastInfo=text=>toast(text,'info')
+function toast(text,style=''){
   clearTimeout(toastTimer)
   $('#toast').textContent=text
+  $('#toast').className=style
   $('#toast').hidden=false
   toastTimer=setTimeout(()=>$('#toast').hidden=true,4200)
 }
@@ -79,7 +93,7 @@ function home(){
 }
 const clockText=n=>n?n<60?n+' сек':Math.floor(n/60)+(n%60?':'+String(n%60).padStart(2,'0'):'')+' мин':'нет'
 const settingRows=[
-  ['goal','Очков для победы','Обычно 10'],
+  ['goal','Очков для победы','Обычно 10. Больше 12 может не хватить места на карте'],
   ['hand','Максимум карт в руке','У кого больше, тот на семёрке сбросит половину'],
   ['timer','Таймер хода','Когда время выйдет, ход закончится сам']
 ]
@@ -118,13 +132,13 @@ function playersView(){
 }
 const bankView=()=>`<div class="bank"><header><h3>Банк</h3><span>Гэмблы: ${g.deck}</span></header><ul>${g.bank.map((n,i)=>{
   const r=rate(g,me,i)
-  return `<li title="${names[i]}: в банке ${n}, твой курс ${r} к 1"><span class="chip" ${paint(resourceColors[i])}>${icon('r'+i,24)}${n}</span><span class="${r<4?'better':''}">${r}:1</span></li>`
+  return `<li title="${names[i]}: в банке ${n}, твой курс ${r} к 1"><span class="chip" ${res(i)}>${icon('r'+i,24)}${n}</span><span class="${r<4?'better':''}">${r}:1</span></li>`
 }).join('')}</ul></div>`
-const logView=()=>`<ol class="log">${g.log.map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}>${esc(l.text).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${paint(resourceColors[i])} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
+const logView=()=>`<ol class="log">${g.log.map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}>${esc(l.text).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${res(i)} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
 
 function dockView(){
   const p=g.players[me],left=piecesLeft(g,me)
-  const hand=p.bag.map((n,i)=>`<div class="card${n?'':' none'}" ${paint(resourceColors[i])} title="${names[i]}">${icon('r'+i,30)}<small>${names[i]}</small><span>${n}</span>${gains?.[i]?`<b class="gain">+${gains[i]}</b>`:''}</div>`).join('')
+  const hand=p.bag.map((n,i)=>`<div class="card${n?'':' none'}" ${res(i)} title="${names[i]}">${icon('r'+i,30)}<small>${names[i]}</small><span>${n}</span>${gains?.[i]?`<b class="gain">+${gains[i]}</b>`:''}</div>`).join('')
   const kinds=[...new Set(p.dev.map(d=>d.type))]
   const dev=kinds.map(type=>{
     const all=p.dev.filter(d=>d.type===type)
@@ -157,7 +171,7 @@ function promptView(){
   return say('Твой ход. Строй, торгуйся или заканчивай',true)
 }
 function offersView(){
-  if(!playing())return ''
+  if(!playing()||settling()||g.freeRoads)return ''
   return g.offers.map(o=>{
     const from=g.players[o.from],mine=o.from===me
     const body=mine?`<span>Отдаёшь ${goods(o.give)} за ${goods(o.want)}</span>`:`<span><b>${esc(from.name)}</b> отдаёт ${goods(o.give)} за ${goods(o.want)}</span>`
@@ -168,8 +182,8 @@ function offersView(){
         +`<span class="said">${waiting.length?'Думают: '+waiting.map(p=>esc(p.name)).join(', '):o.yes.length?'':'Никто не согласился'}</span>`+btn('cancel-'+o.code,'Отозвать')
     }else if(myTurn()||o.from===g.turn){
       const enough=o.want.every((n,i)=>g.players[me].bag[i]>=n)
-      right=o.yes.includes(me)?`<span class="said">Ты согласен. Решает ${esc(from.name)}</span>`+btn('no-'+o.code,'Передумать')
-        :o.no.includes(me)?`<span class="said">Ты отказался</span>`+btn('counter-'+o.code,'Предложить своё')
+      right=o.yes.includes(me)?`<span class="said">Твой ответ: да. Решает ${esc(from.name)}</span>`+btn('no-'+o.code,'Передумать')
+        :o.no.includes(me)?`<span class="said">Твой ответ: нет</span>`+btn('counter-'+o.code,'Предложить своё')
         :btn('yes-'+o.code,enough?'Согласиться':'Не хватает карт','main',!enough)+btn('no-'+o.code,'Нет')+(myTurn()?'':btn('counter-'+o.code,'Предложить своё'))
     }else return ''
     return `<div class="offer" ${paint(colors[o.from])}>${body}${right}</div>`
@@ -183,7 +197,7 @@ function picker(side,{have,cap,rates}={}){
     const max=have?have[i]:cap?cap[i]:99
     const full=n>=max||tray.kind!=='monopoly'&&tray.limit&&total(values)>=tray.limit
     const under=rates?`<button class="rate" data-do="add-${side}-${i}-${rates[i]}" ${n+rates[i]>max?'disabled':''} title="Добавить ${rates[i]} для обмена с банком">${rates[i]}:1</button>`:`<span></span>`
-    return `<div><button class="chip${n?'':' zero'}" ${paint(resourceColors[i])} data-do="add-${side}-${i}-1" ${full&&!n||max===0?'disabled':''} aria-label="${names[i]}: ${n}. Добавить" title="${names[i]}">${icon('r'+i,24)}${n}<small>${names[i]}</small></button>
+    return `<div><button class="chip${n?'':' zero'}" ${res(i)} data-do="add-${side}-${i}-1" ${full&&!n||max===0?'disabled':''} aria-label="${names[i]}: ${n}. Добавить" title="${names[i]}">${icon('r'+i,24)}${n}<small>${names[i]}</small></button>
       <div class="under"><button class="minus" data-do="add-${side}-${i}--1" ${n?'':'disabled'} aria-label="Убрать: ${names[i]}">−</button>${under}</div></div>`
   }).join('')}</div>`
 }
@@ -219,7 +233,7 @@ function resultView(){
     if(g.army===i)parts.push('большая армия')
     return `<div class="place" ${paint(colors[i])}><b>${esc(g.players[i].name)}</b><strong>${points(g,i)}</strong><small>${parts.join(', ')}</small></div>`
   }
-  return `<div><h2>${g.winner===me?'Ты победил!':'Победа: '+esc(g.players[g.winner].name)}</h2>${order.map(line).join('')}<div class="foot">${state.host?btn('again','Ещё партию тем же составом','main'):'<p class="hint">Ведущий может начать ещё одну партию.</p>'}</div></div>`
+  return `<div><h2>${g.winner===me?'Победа твоя!':'Победа: '+esc(g.players[g.winner].name)}</h2>${order.map(line).join('')}<div class="foot">${state.host?btn('again','Вернуться в лобби','main'):'<p class="hint">Ведущий может вернуть всех в лобби и начать ещё одну партию.</p>'}</div></div>`
 }
 
 function render(){
@@ -229,7 +243,7 @@ function render(){
   if(screen!=='play'){
     if(put('#lobby',g?lobby():home())&&typed!==undefined&&$('#nick')){$('#nick').value=typed;if(focused)$('#nick').focus()}
   }
-  put('#menu',btnless('rules','Правила')+btnless('sound',silent?'Включить звук':'Выключить звук')+(screen==='play'?`<button class="phone" data-do="info">Банк и журнал</button>`:'')+(state.host&&g?btnless('settings','Комната'):''))
+  put('#menu',btnless('rules','Правила')+btnless('sound',silent?'Включить звук':'Выключить звук')+(screen==='play'?`<button class="phone" data-do="info">Банк и журнал</button>`:'')+(state.host&&g?btnless('settings',state.status&&!state.active?'Комната: онлайн отключён':'Комната'):''))
   const shown=g||preview
   const sig=JSON.stringify([shown.map,shown.ports])
   if(sig!==mapDrawn){
@@ -287,7 +301,8 @@ function openDialog(name){
     <h3>Гэмбла</h3><p>Покупаешь карту вслепую: рыцарь, две дороги, два ресурса, монополия или очко. За ход можно сыграть одну карту, и не в тот ход, когда она куплена.</p>
     <h3>Значки у игроков</h3><ul class="legend"><li>${icon('hand',22)}карт ресурсов в руке</li><li>${icon('card',22)}карт гэмблы в руке</li><li>${icon('knight',22)}сыграно рыцарей</li><li>${icon('length',22)}длина самой длинной дороги</li></ul><p>Жёлтым отмечены самая большая армия и самая длинная дорога, каждая даёт 2 очка.</p>`
   if(name==='info')html=`<h2>Стол</h2>${bankView()}${logView()}`
-  if(name==='settings')html=`<h2>Комната</h2>${links()}${state.active?`<div class="stack">${btn('offline','Отключить онлайн')}</div>`:''}<p class="hint">Если друг потерял связь, пусть откроет ссылку и выберет своё имя. Партия сохраняется на этом ПК после каждого хода.</p><p><button class="link bad" data-do="reset">Завершить партию и удалить её</button></p>`
+  if(name==='settings')html=`<h2>Комната</h2>${links()}${state.active?`<div class="stack">${btn('offline','Отключить онлайн')}</div>`:''}<p class="hint">Если друг потерял связь, пусть откроет ссылку и выберет своё имя. Партия сохраняется на этом ПК после каждого хода.</p>${playing()?`<div class="stack">${btn('tolobby','Вернуться в лобби')}</div>`:''}<p><button class="link bad" data-do="reset">Завершить партию и удалить её</button></p>`
+  if(name==='tolobby')html=`<h2>Остановить партию?</h2><p>Все вернутся в лобби на свои места. Настройки и карта останутся, а постройки и карты в руках пропадут.</p><div class="foot">${btn('dialog-off','Играть дальше')}${btn('stop','В лобби','dark')}</div>`
   if(name==='reset')html=`<h2>Удалить партию?</h2><p>Все игроки отключатся, вернуть её не получится.</p><div class="foot">${btn('dialog-off','Оставить')}${btn('confirm','Удалить партию','dark')}</div>`
   if(cards[name]){
     const card=g.players[me].dev.filter(d=>d.type===name),why=name==='vp'||canPlay(name)?'':g.played?'В этом ходу карта уже сыграна.':!myTurn()?'Её можно сыграть в свой ход.':card.every(d=>d.bought>=g.serial)?'Куплена только что, сыграть можно со следующего хода.':'Сначала закончи текущее действие.'
@@ -303,7 +318,7 @@ const turnTo={1:[0,0],2:[0,-90],3:[-90,0],4:[90,0],5:[0,90],6:[0,180]}
 const facing={1:'',2:'rotateY(90deg)',3:'rotateX(90deg)',4:'rotateX(-90deg)',5:'rotateY(-90deg)',6:'rotateY(180deg)'}
 async function throwDice(dice,name){
   $('#last').innerHTML=$('#last').html=''
-  const box=$('#dice'),half=innerWidth<=900?32:44,sum=total(dice)
+  const box=$('#dice'),half=small.matches?32:44,sum=total(dice)
   const cube=n=>`<div class="tilt"><div class="cube" style="transform:rotateX(${turnTo[n][0]}deg) rotateY(${turnTo[n][1]}deg)">${[1,2,3,4,5,6].map(k=>face(k).replace('<svg',`<svg style="transform:${facing[k]} translateZ(${half}px)"`)).join('')}</div></div>`
   box.innerHTML=`<div class="throw">${dice.map(cube).join('')}</div><div class="sum${sum===7?' seven':''}" style="visibility:hidden">${sum}<small>${sum===7?'Грабитель!':esc(name)}</small></div>`
   box.hidden=false
@@ -351,6 +366,7 @@ function hear(before,after){
   if(mineNow||after.discards[me]&&!before.discards[me])setTimeout(play,vertex?500:220,'turn')
 }
 async function receive(data){
+  data.endsAt??=data.left===undefined?0:performance.now()+data.left
   if(state&&data.boot===state.boot&&data.seq<(queued||state).seq)return
   if(rolling){queued=data;return}
   const before=g,next=data.game
@@ -363,6 +379,9 @@ async function receive(data){
     try{await throwDice(next.dice,before.players[roller]?.name||'')}finally{rolling=false}
     data=queued
     queued=null
+    if(!data)return // The room closed while the dice were rolling.
+    // Someone has rolled again meanwhile: show that throw too.
+    if(data.game&&data.game.phase!=='lobby'&&data.game.rollId>next.rollId){g=next;return receive(data)}
     if(next.yields?.length&&total(next.dice)!==7){
       lit=total(next.dice)
       gains=next.yields[data.id]
@@ -375,19 +394,19 @@ async function receive(data){
 }
 function apply(data){
   const before=g
+  if(state?.url&&!data.url&&data.status)toast(data.status)
   state=data
   g=data.game||null
   me=data.id
-  endsAt=data.left===undefined?0:performance.now()+data.left
+  endsAt=data.endsAt
   fresh=before&&g?difference(before,g):new Set()
   if(before&&g&&(before.turn!==g.turn||before.setup?.site!==g.setup?.site)){chosen='';if(before.turn!==g.turn)mode=null}
   if(data.key&&data.key!==key){key=data.key;memory.set('seat-'+invite,key)}
   if(before&&g)hear(before,g)
   const s=g?.stolen
-  if(s&&before&&s.n!==before.stolen?.n&&s.type!==null)toastInfo(s.by===me?`Ты украл: ${names[s.type].toLowerCase()} у ${g.players[s.from].name}`:`${g.players[s.by].name} крадёт у тебя: ${names[s.type].toLowerCase()}`)
+  if(s&&before&&s.n!==before.stolen?.n&&s.type!==null)toastInfo(s.by===me?`Карта игрока ${g.players[s.from].name} теперь твоя: ${names[s.type].toLowerCase()}`:`${g.players[s.by].name} крадёт у тебя карту: ${names[s.type].toLowerCase()}`)
   render()
 }
-const toastInfo=text=>{toast(text)}
 async function request(op,more={},signal=AbortSignal.timeout(15000)){
   const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,invite,key,...more}),signal})
   const data=await r.json()
@@ -396,8 +415,13 @@ async function request(op,more={},signal=AbortSignal.timeout(15000)){
   return data
 }
 async function send(op,more){
-  if(busy||rolling)return false
+  // A double click is dropped quietly, a real wait gets an answer.
+  if(busy||rolling&&!['reset','again','online','offline','auto'].includes(op)){
+    if(rolling||performance.now()-busySince>700)toastInfo('Секунду, ещё не готово')
+    return false
+  }
   busy=true
+  busySince=performance.now()
   try{
     const data=await request(op,more)
     receive(data)
@@ -419,14 +443,18 @@ async function listen(){
     woken=false
     const limit=setTimeout(()=>hold.abort(),14000)
     try{
-      const last=queued||state
-      receive(await request('poll',last?{boot:last.boot,seq:last.seq}:{},hold.signal))
+      const last=queued||state,sent=key
+      const data=await request('poll',last?{boot:last.boot,seq:last.seq}:{},hold.signal)
+      // A poll sent before taking a seat answers for a stranger, so it is ignored.
+      if(sent===key)receive(data)
     }catch(e){
       if(woken)continue
       if(e.answer){
         // The room is gone or the link is old: say so and keep checking quietly.
-        g=null;state=null;mapDrawn=''
-        document.body.dataset.screen='home'
+        queued=null;g=null;me=-1;tray=null;mode=null;endsAt=0;state={host:false,id:-1}
+        if($('dialog').open)$('dialog').close()
+        render()
+        state=null
         put('#lobby',`<h1>Стол закрыт</h1><p>${esc(e.message)}</p>`)
       }else{
         if(e.name!=='AbortError'&&e.name!=='TypeError'&&e.name!=='SyntaxError')console.error(e)
@@ -451,7 +479,7 @@ async function perform(action,el){
   const enter=()=>{const name=$('#nick').value.trim();if(!name){$('#nick').focus();toast('Сначала напиши имя');return null}memory.set('name',name);return name}
   if(verb==='create'||verb==='solo'){const name=enter();return name&&send('create',{name,solo:verb==='solo'})}
   if(verb==='join'){const name=enter();return name&&send('join',{name})}
-  if(verb==='claim'||verb==='auto'||verb==='remove'||verb==='steal')return send(verb,{id:+a})
+  if(verb==='claim'||verb==='auto'||verb==='remove'||verb==='steal')return send(verb,{id:+a,...(verb==='remove'?{name:g.players[a].name}:{})})
   if(verb==='map')return send('random',{big:a==='big'})
   if(verb==='open')return send('open',{file:state.maps[a]})
   if(verb==='set')return send('settings',{name:a,value:+b})
@@ -490,8 +518,9 @@ async function perform(action,el){
     $('dialog').close()
     return send('card',{card:a,...(a==='plenty'?{resources:picked}:a==='monopoly'?{resource:picked[0]}:{})})
   }
-  if(['rules','settings','info','reset'].includes(verb))return openDialog(verb)
+  if(['rules','settings','info','reset','tolobby'].includes(verb))return openDialog(verb)
   if(verb==='dialog')return $('dialog').close()
+  if(verb==='stop'){$('dialog').close();return send('again')}
   if(verb==='confirm'){$('dialog').close();return send('reset')}
   if(['online','offline','bot','start','roll','end','buy','again','save'].includes(verb))return send(verb)
 }

@@ -103,10 +103,13 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
   }
   const alive=p=>p.bot||Date.now()-(online.get(p.key)||0)<OFFLINE
 
-  function disconnect(message=''){
+  let leaving=null
+  function disconnect(message='',delay=0){
     const child=tunnel
     tunnel=null;link='';status=message
-    child?.kill()
+    // Guests still need the last answer through the tunnel when the room closes.
+    if(child&&delay){leaving=child;setTimeout(()=>child.kill(),delay).unref()}
+    else child?.kill()
     changed()
   }
   function connect(){
@@ -179,7 +182,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
         g=null
         wind()
         online.clear()
-        disconnect()
+        disconnect('',1500)
         return snapshot(true,-1)
       }
       if(op==='open'){
@@ -267,6 +270,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
     clearTimeout(timer)
     clearTimeout(alarm)
     tunnel?.kill()
+    leaving?.kill()
     tunnel=null
     for(const s of [hosts,guests]){s.close();s.closeAllConnections()}
   }}
