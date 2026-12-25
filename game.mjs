@@ -101,6 +101,7 @@ function lobby(g,id,b){
   // The list shifts after each removal, so a double click could hit the next player.
   check(b.name===undefined||b.name===g.players[b.id].name,'Этот игрок уже убран')
   g.players.splice(b.id,1)
+  if(!g.custom&&g.players.length<5&&g.map.length===37)Object.assign(g,defaultBoard())
 }
 
 // Everyone keeps their seat, the settings stay. A finished game gets a new random map, a stopped one keeps its own.

@@ -1074,3 +1074,14 @@ describe('боты',()=>{
   })
 })
 function times(a,k){return a.map(n=>n*k)}
+
+test('автоматическая большая карта уменьшается, когда за столом снова четверо, выбранная остаётся',()=>{
+  for(const chosen of [false,true]){
+    const g=room('Аня')
+    for(let k=0;k<4;k++)act(g,0,{op:'bot'})
+    assert.equal(g.map.length,37)
+    if(chosen){act(g,0,{op:'random',big:false});act(g,0,{op:'random',big:true});g.custom='size'}
+    act(g,0,{op:'remove',id:4})
+    assert.equal(g.map.length,chosen?37:19)
+  }
+})

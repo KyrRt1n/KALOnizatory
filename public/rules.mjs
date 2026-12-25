@@ -2,9 +2,10 @@ import {geo,defaultPorts} from './geo.mjs'
 
 export const names=['Дерево','Камень','Зерно','Глина','Овцы']
 export const lands=['Лес','Горы','Поля','Холмы','Пастбище','Пустыня']
+// Above 12 points a full table can run out of sites and cards with nobody able to win.
 // hand: how many cards survive a seven, goal: points to win, timer: seconds per turn, 0 is off.
 export const defaults={hand:7,goal:10,timer:90}
-export const ranges={hand:[5,20],goal:[5,15],timer:[0,30,45,60,90,120,180,300]}
+export const ranges={hand:[5,20],goal:[5,12],timer:[0,30,45,60,90,120,180,300]}
 export const allowed=(key,n)=>Number.isInteger(n)&&(key==='timer'?ranges.timer.includes(n):key in defaults&&n>=ranges[key][0]&&n<=ranges[key][1])
 export const limits={road:15,house:5,city:4}
 export const costs={road:[1,0,0,1,0],house:[1,0,1,1,1],city:[0,3,2,0,0],card:[0,1,1,0,1]}
