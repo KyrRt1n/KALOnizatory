@@ -28,3 +28,14 @@ test('only the guest listener serves the probe',async t=>{
   assert.equal(r.status,204)
   assert.ok(r.headers.get('x-game-instance'))
 })
+
+test('a slow public DNS record can recover past the old cutoff without a new tunnel',async()=>{
+  let attempts=0,notices=0
+  const ready=await reachable('https://test.invalid','table',new AbortController().signal,async()=>{
+    if(++attempts<=18)throw Error('ENOTFOUND')
+    return new Response(null,{status:204,headers:{'x-game-instance':'table'}})
+  },1,()=>notices++)
+  assert.equal(ready,true)
+  assert.equal(notices,1)
+  assert.equal(attempts,19)
+})

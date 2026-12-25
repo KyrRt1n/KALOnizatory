@@ -156,9 +156,13 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
         probe=new AbortController()
         status='Проверяем вход по ссылке…'
         changed()
-        reachable(address,boot,probe.signal).then(ok=>{
+        reachable(address,boot,probe.signal,fetch,1500,()=>{
           if(tunnel!==child)return
-          if(!ok)return fail('Гостевой адрес недоступен. Проверь DNS и попробуй снова.')
+          status='Cloudflare подключён. Ждём доступности адреса, повторно нажимать не нужно.'
+          changed()
+        }).then(ok=>{
+          if(tunnel!==child)return
+          if(!ok)return fail('Не удалось проверить вход через Cloudflare за несколько минут. Включи онлайн снова для новой ссылки.')
           link=address;status='';changed()
         })
       }
@@ -168,7 +172,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
     const fail=message=>{if(tunnel===child)disconnect(message)}
     child.once('error',e=>fail(e.code==='ENOENT'?'Клиент cloudflared не найден. Проверь установку и повтори подключение.':'Cloudflare не запустился: '+e.message))
     child.once('exit',()=>fail(link?'Соединение с Cloudflare оборвалось. Включи онлайн снова и отправь новую ссылку.':/429|Too Many Requests/i.test(buffer)?'Cloudflare просит подождать: слишком много новых ссылок подряд. Попробуй через несколько минут.':'Cloudflare не дал ссылку. Проверь интернет и попробуй снова.'))
-    setTimeout(()=>{if(!link)fail('Cloudflare не отвечает. Проверь интернет и попробуй снова.')},45000).unref()
+    setTimeout(()=>{if(!probe&&!link)fail('Cloudflare не отвечает. Проверь интернет и попробуй снова.')},45000).unref()
     changed()
   }
 
