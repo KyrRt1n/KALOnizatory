@@ -79,8 +79,8 @@ const canMake=type=>free()&&afford(g.players[me],costs[type])&&(type==='card'?g.
 
 /* Screens */
 function links(){
-  if(state.url)return `<h2>Ссылка для друзей</h2><div class="url">${esc(state.url)}</div><div class="stack">${btn('copy','Скопировать ссылку','dark')}</div><p class="hint">Друзьям нужен только браузер. Ссылка живёт, пока открыто окно сервера.</p>`
-  return `<h2>Позвать друзей</h2><div class="stack">${btn('online',state.active?'Подключаем…':'Включить онлайн','dark',state.active)}</div><p class="hint">${esc(state.status||'Cloudflare даст временную ссылку на твою игру.')}</p>`
+  if(state.url)return `<h2>Ссылка для друзей</h2><div class="url">${esc(state.url)}</div><div class="stack">${btn('copy','Скопировать ссылку','dark')}${btn('offline','Отключить онлайн')}</div><p class="hint">Друзьям нужен только браузер. Ссылка живёт, пока открыто окно сервера.</p>`
+  return `<h2>Позвать друзей</h2><div class="stack">${state.active?btn('offline','Отменить подключение'):btn('online','Включить онлайн','dark')}</div><p class="hint">${esc(state.status||'При первом подключении игра скачает клиент Cloudflare (56 МБ), если его ещё нет.')}</p>`
 }
 function home(){
   const name=esc(memory.get('name')||'')
@@ -302,7 +302,7 @@ function openDialog(name){
     <h3>Гэмбла</h3><p>Покупаешь карту вслепую: рыцарь, две дороги, два ресурса, монополия или очко. За ход можно сыграть одну карту, и не в тот ход, когда она куплена.</p>
     <h3>Значки у игроков</h3><ul class="legend"><li>${icon('hand',22)}карт ресурсов в руке</li><li>${icon('card',22)}карт гэмблы в руке</li><li>${icon('knight',22)}сыграно рыцарей</li><li>${icon('length',22)}длина самой длинной дороги</li></ul><p>Жёлтым отмечены самая большая армия и самая длинная дорога, каждая даёт 2 очка.</p>`
   if(name==='info')html=`<h2>Стол</h2>${bankView()}${logView()}`
-  if(name==='settings')html=`<h2>Комната</h2>${links()}${state.active?`<div class="stack">${btn('offline','Отключить онлайн')}</div>`:''}<p class="hint">Если друг потерял связь, пусть откроет ссылку и выберет своё имя. Партия сохраняется на этом ПК после каждого хода.</p>${playing()?`<div class="stack">${btn('tolobby','Вернуться в лобби')}</div>`:''}<p><button class="link bad" data-do="reset">Завершить партию и удалить её</button></p>`
+  if(name==='settings')html=`<h2>Комната</h2>${links()}<p class="hint">Если друг потерял связь, пусть откроет ссылку и выберет своё имя. Партия сохраняется на этом ПК после каждого хода.</p>${playing()?`<div class="stack">${btn('tolobby','Вернуться в лобби')}</div>`:''}<p><button class="link bad" data-do="reset">Завершить партию и удалить её</button></p>`
   if(name==='tolobby')html=`<h2>Остановить партию?</h2><p>Все вернутся в лобби на свои места. Настройки и карта останутся, а постройки и карты в руках пропадут.</p><div class="foot">${btn('dialog-off','Играть дальше')}${btn('stop','В лобби','dark')}</div>`
   if(name==='reset')html=`<h2>Удалить партию?</h2><p>Все игроки отключатся, вернуть её не получится.</p><div class="foot">${btn('dialog-off','Оставить')}${btn('confirm','Удалить партию','dark')}</div>`
   if(cards[name]){
