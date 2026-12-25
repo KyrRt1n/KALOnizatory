@@ -103,7 +103,14 @@ const piece={
   house:color=>f('M-12 10V-3L0-14 12-3V10Z',color,`stroke="${ink}" stroke-width="2.5"`)+f('M-15-2L0-16 15-2 11 1 0-9-11 1Z','#fff',`stroke="${ink}" stroke-width="2"`),
   city:color=>f('M-18 12V-3L-9-12 0-3V-19L8-26 17-19V12Z',color,`stroke="${ink}" stroke-width="2.5"`)+f('M-21-2L-9-14 1-4-2 0-9-7-18 1ZM-3-17L8-28 20-17 16-14 8-21 0-14Z','#fff',`stroke="${ink}" stroke-width="2"`)+f('M-12 2h6v6h-6zM5-9h6v6H5z','#fff')
 }
-const robber=c(0,-22,9,ink,'stroke="#fff" stroke-width="2.5"')+f('M-13 12Q-12-12 0-13T13 12Z',ink,'stroke="#fff" stroke-width="2.5"')+c(-3,-23,1.6,'#fff')+c(3,-23,1.6,'#fff')
+// The robber piece: the president of Ukraine in his olive sweatshirt, with the trident on the chest.
+const bust='M-17 14Q-18-5-6-8L0-6 6-8Q18-5 17 14Z',head='M-10-22Q-10-34 0-34T10-22Q10-9 0-7-10-9-10-22Z'
+const robber=at(0,0,s(bust+head,'#fff',7,'stroke-linejoin="round"')+f(bust,'#5f6e3c',`stroke="${ink}" stroke-width="2"`)+s('M-11 14V5M11 14V5','#48552c',1.6)
+  +f('M-5-9H5L4-4Q0-1-4-4Z','#d99f78')+s('M-6-7.5Q0 0 6-7.5','#48552c',2.2)+s('M-3.5 2V8H3.5V2M0 1V11','#ffd23c',1.7,'stroke-linejoin="round" stroke-linecap="round"')
+  +c(-10,-20,2.2,'#e5ae88')+c(10,-20,2.2,'#e5ae88')+f(head,'#f0bf98',`stroke="${ink}" stroke-width="1.8"`)
+  +f('M-9.2-19Q-7.5-15.5-4.5-16 0-17.2 4.5-16 7.5-15.5 9.2-19 9-9.5 0-7.9-9-9.5-9.2-19Z','#a07a60')+s('M-3.2-13.2Q0-11 3.2-13.2','#6b4433',1.5,'stroke-linecap="round"')
+  +f('M-9.8-20Q-12-30-7.5-33.5-3-37.5 3-36 10.5-35 10.8-28 11-24 9.8-20L8.6-25.5Q7-29 3.5-28.2-1-30-4.5-28-7.5-28-8.6-25.5Z','#4a352a',`stroke="${ink}" stroke-width="1.2" stroke-linejoin="round"`)+s('M-4-33Q0-35 4-32.5','#6a4d3d',1.4,'stroke-linecap="round"')
+  +s('M-6.6-23.8Q-4.5-25.3-2.3-24.5M6.6-23.8Q4.5-25.3 2.3-24.5','#4a352a',1.4,'stroke-linecap="round"')+c(-4.2,-21.3,1.25,ink)+c(4.2,-21.3,1.25,ink)+s('M0-21L-1-17.9H.8','#d99f78',1.2,'stroke-linecap="round"'),.9)
 const spot=(key,x,y,art,label,chosen,r=26)=>`<g transform="translate(${x} ${y})" data-spot="${key}" class="spot${chosen?' chosen':''}" role="button" tabindex="0" aria-label="${label}">${c(0,0,r,'transparent')}${art}</g>`
 
 // Everything that changes during play. ui: {me, mode, chosen, fresh:Set, lit}
@@ -141,10 +148,10 @@ export function pieces(g,ui){
     const {x,y}=vertices[i],key='vertex-'+i
     out+=spot(key,x,y,mode==='city'?c(0,-2,23,'none',`stroke="#fff" stroke-width="5" class="halo"`)+`<g class="ghost">${piece.city(mine)}</g>`:c(0,0,7*dot,mine,'class="halo"')+c(0,0,3.6*dot,'#fff','class="core"')+`<g class="ghost">${piece.house(mine)}</g>`,mode==='city'?'Построить город':'Построить поселение',chosen===key)
   }
-  if(r)out+=at(r.x-25,r.y+16,`<g class="${fresh.has('robber')?'pop':''}">${robber}</g>`)
+  if(r)out+=at(r.x-26,r.y+15,`<g class="${fresh.has('robber')?'pop':''}">${robber}</g>`)
   if(mode==='robber')for(const i of robberTiles(g)){
     const key='tile-'+i,t=g.map[i]
-    out+=`<g transform="translate(${centers[i].x} ${centers[i].y})" data-spot="${key}" class="spot tile${chosen===key?' chosen':''}" role="button" tabindex="0" aria-label="Поставить грабителя: ${t.number||'пустыня'}">${f(hex,'transparent')}${s(hex,'#fff',5,'class="edge"')}<g class="ghost" transform="translate(-25 16)">${robber}</g></g>`
+    out+=`<g transform="translate(${centers[i].x} ${centers[i].y})" data-spot="${key}" class="spot tile${chosen===key?' chosen':''}" role="button" tabindex="0" aria-label="Поставить грабителя: ${t.number||'пустыня'}">${f(hex,'transparent')}${s(hex,'#fff',5,'class="edge"')}<g class="ghost" transform="translate(-26 15)">${robber}</g></g>`
   }
   return out
 }
