@@ -1,3 +1,4 @@
+import {install} from './tools/install.mjs'
 import {reachable} from './tunnel.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
@@ -40,7 +41,7 @@ function load(file){
 }
 
 // The host plays through a listener bound to this PC. Guests get a second listener, the only one the tunnel can reach.
-export async function run({dir=path.join(base,'saves'),port=Number(process.env.PORT)||43130,maps=path.join(base,'maps'),testing=false,second=1000,autoOnline=false}={}){
+export async function run({dir=path.join(base,'saves'),port=Number(process.env.PORT)||43130,maps=path.join(base,'maps'),testing=false,second=1000}={}){
   fs.mkdirSync(maps,{recursive:true})
   fs.mkdirSync(dir,{recursive:true})
   const file=path.join(dir,'table-v5.json')
@@ -104,8 +105,10 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
   }
   const alive=p=>p.bot||Date.now()-(online.get(p.key)||0)<OFFLINE
 
-  let leaving=null,probe=null
+  let leaving=null,probe=null,download=null
   function disconnect(message='',delay=0){
+    download?.abort()
+    download=null
     probe?.abort()
     probe=null
     const child=tunnel
@@ -116,13 +119,28 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
     changed()
   }
   function connect(){
-    check(!testing&&!tunnel)
+    check(!testing&&!tunnel&&!download)
+    if(process.platform!=='win32'||fs.existsSync(local))return launch()
+    const job=download=new AbortController()
+    status='Загружаем клиент Cloudflare и проверяем файл…'
+    changed()
+    install(local,job.signal).then(()=>{
+      if(download!==job)return
+      download=null
+      launch()
+    },error=>{
+      if(download!==job)return
+      console.error(error)
+      disconnect('Не удалось загрузить или проверить cloudflared. Проверь доступ к GitHub и попробуй снова.')
+    })
+  }
+  function launch(){
     status='Подключаем Cloudflare…'
     let child
     try{child=tunnel=spawn(fs.existsSync(local)?local:'cloudflared',['tunnel','--no-autoupdate','--url',guestURL],{windowsHide:true,stdio:['ignore','pipe','pipe']})}
     catch(e){
       console.error(e)
-      return disconnect('cloudflared не запускается. Удали папку bin и запусти «Установить cloudflared.bat» ещё раз.')
+      return disconnect('Не удалось запустить cloudflared. Проверь разрешения на запуск в папке bin.')
     }
     let buffer='',address=''
     const read=chunk=>{
@@ -148,7 +166,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
     child.stderr.on('data',read)
     child.stdout.on('data',read)
     const fail=message=>{if(tunnel===child)disconnect(message)}
-    child.once('error',e=>fail(e.code==='ENOENT'?'На этом ПК нет cloudflared. Запусти «Установить cloudflared.bat» и попробуй снова.':'Cloudflare не запустился: '+e.message))
+    child.once('error',e=>fail(e.code==='ENOENT'?'Клиент cloudflared не найден. Проверь установку и повтори подключение.':'Cloudflare не запустился: '+e.message))
     child.once('exit',()=>fail(link?'Соединение с Cloudflare оборвалось. Включи онлайн снова и отправь новую ссылку.':/429|Too Many Requests/i.test(buffer)?'Cloudflare просит подождать: слишком много новых ссылок подряд. Попробуй через несколько минут.':'Cloudflare не дал ссылку. Проверь интернет и попробуй снова.'))
     setTimeout(()=>{if(!link)fail('Cloudflare не отвечает. Проверь интернет и попробуй снова.')},45000).unref()
     changed()
@@ -163,7 +181,6 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
       const fresh=room(b.name)
       if(b.solo)for(const step of ['bot','bot','start'])act(fresh,0,{op:step})
       store(fresh)
-      if(autoOnline&&!b.solo&&!testing)connect()
     }
     if(op==='join'){
       check(!host&&!g.players.some(p=>p.key===key))
@@ -221,7 +238,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
   }
   function snapshot(host,id,key){
     const out={host,id,boot,seq}
-    if(host)Object.assign(out,{status,active:!!tunnel,url:link&&g?link+'/#'+g.invite:'',...(g?.phase==='lobby'?{maps:mapList()}:{})})
+    if(host)Object.assign(out,{status,active:!!(tunnel||download),url:link&&g?link+'/#'+g.invite:'',...(g?.phase==='lobby'?{maps:mapList()}:{})})
     else if(key&&id>=0)out.key=key
     if(clock)out.left=Math.max(0,clock.until-Date.now())
     if(!g)return out
@@ -283,8 +300,9 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
   const hostNames=[loop,'localhost'].map(n=>n+':'+new URL(hostURL).port)
   wind()
   automate()
-  if(autoOnline&&g&&!testing)connect()
   return {hostURL,guestURL,file,close(){
+    download?.abort()
+    download=null
     probe?.abort()
     clearTimeout(timer)
     clearTimeout(alarm)
@@ -296,7 +314,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
 }
 
 if(process.argv[1]&&fs.realpathSync(process.argv[1])===fs.realpathSync(fileURLToPath(import.meta.url))){
-  const app=await run({autoOnline:process.argv.includes('--online')}).catch(e=>{
+  const app=await run().catch(e=>{
     console.error(e.code==='EADDRINUSE'?'Порт занят. Если игра уже запущена, открой http://127.0.0.1:43130':e)
     process.exit(1)
   })

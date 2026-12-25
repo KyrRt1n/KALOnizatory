@@ -1,3 +1,4 @@
 saves/
 bin/*.exe
 node_modules/
+bin/*.part
