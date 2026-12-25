@@ -149,7 +149,10 @@ describe('файлы карт',()=>{
       const source=fs.readFileSync(new URL(encodeURIComponent(f),dir),'utf8'),board=parseMap(source)
       assert.deepEqual(parseMap(writeMap(board)),board,f)
       const g=started(3,source)
-      assert.deepEqual(g.map,board.map)
+      // A map without numbers gets new ones for every game.
+      const numbered=board.map.some(t=>t.number)
+      assert.deepEqual(g.map.map(t=>numbered?t:{...t,number:null}),board.map)
+      assert(g.map.every(t=>t.type>=5?t.number===null:t.number>0))
       assert.equal(g.map[g.robber].type,5)
     }
   })

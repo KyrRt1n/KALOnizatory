@@ -63,7 +63,8 @@ const token=n=>{
 }
 
 export function bounds(map){
-  const xs=graph(map).centers.map(p=>p.x),ys=graph(map).centers.map(p=>p.y),m=62
+  // Open sea around the land does not make the land smaller on screen.
+  const land=graph(map).centers.filter((_,i)=>map[i].type!==6),xs=land.map(p=>p.x),ys=land.map(p=>p.y),m=62
   const x=Math.min(...xs)-w-m,y=Math.min(...ys)-54-m
   return [x,y,Math.max(...xs)+w+m-x,Math.max(...ys)+54+m-y]
 }

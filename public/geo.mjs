@@ -124,6 +124,6 @@ export function parseMap(text) {
 export function writeMap({title,description,map,ports}){
   const radius=radiusOf(map)
   const rows=[]
-  for(let r=-radius;r<=radius;r++)rows.push(' '.repeat(2*Math.abs(r))+map.filter(t=>t.r===r).map(t=>codes[t.type]+String(t.number||0).padStart(2,'0')).join(' '))
+  for(let r=-radius;r<=radius;r++)rows.push(' '.repeat(2*Math.abs(r))+map.filter(t=>t.r===r).map(t=>codes[t.type]+(t.number||t.type>=5?String(t.number||0).padStart(2,'0'):'')).join(' '))
   return [title,description||'Без описания','',...rows,'','Порты: '+ports.map(p=>'FMPCS*'[p.give]).join(' '),''].join('\n')
 }
