@@ -1,124 +1,138 @@
-import {randomBytes,randomInt} from 'node:crypto'
-import {graph,names,rate} from './public/rules.mjs'
+import {randomInt} from 'node:crypto'
+import {graph,names,rate,bankDeal,blocked} from './public/rules.mjs'
+import {check,log,pay,total,empty,covers,isCards,token} from './util.mjs'
 
-const total=a=>a.reduce((n,v)=>n+v,0)
-const empty=()=>[0,0,0,0,0]
-const covers=(bag,cost)=>bag.every((n,i)=>n>=cost[i])
-const valid=a=>Array.isArray(a)&&a.length===5&&names.every((_,i)=>Number.isInteger(a[i])&&a[i]>=0&&a[i]<=19)
-const type=i=>Number.isInteger(i)&&i>=0&&i<5
-const blocked=g=>g.discards?.some(Boolean)||g.moveRobber||g.victims?.length||g.freeRoads
-function check(ok,msg='Действие недоступно'){if(!ok)throw Error(msg)}
-function log(g,s){g.log.unshift(s);if(g.log.length>60)g.log.length=60}
-function pay(from,to,cards){
-  cards.forEach((n,i)=>{from[i]-=n;to[i]+=n})
-}
+// {0:2} is two cards of resource 0. The client draws it as an icon.
+const list=cards=>cards.map((n,i)=>n?`{${i}:${n}}`:'').filter(Boolean).join(' ')
 
-// Dice are supplied explicitly only by deterministic tests. Network input never selects the dice.
+// Tests may pass the dice. Network input never reaches this argument.
 export function roll(g,dice=[randomInt(1,7),randomInt(1,7)]){
-  check(g.phase==='play'&&!g.setup&&g.mustRoll&&!blocked(g),'Сейчас бросок недоступен')
-  check(Array.isArray(dice)&&dice.length===2&&[0,1].every(i=>Number.isInteger(dice[i])&&dice[i]>=1&&dice[i]<=6))
+  check(g.mustRoll&&!blocked(g),'Сейчас нельзя бросить кубики')
   const sum=total(dice)
   g.mustRoll=false
-  g.dice=[...dice]
+  g.dice=dice
+  g.rollId++
   g.yields=g.players.map(empty)
-  g.income=g.yields[g.turn]
   g.shortage=[]
-  g.offer=null
-  g.victims=[]
-  g.discards=g.players.map(()=>0)
-  g.moveRobber=false
+  log(g,g.turn,g.players[g.turn].name+' выбрасывает '+sum)
   if(sum===7){
-    g.discards=g.players.map(p=>total(p.bag)>7?Math.floor(total(p.bag)/2):0)
+    g.discards=g.players.map(p=>total(p.bag)>g.settings.hand?Math.floor(total(p.bag)/2):0)
     g.moveRobber=!g.discards.some(Boolean)
-  }else{
-    const {vertices}=graph(g.map)
-    for(const [v,h] of g.houses.entries()){
-      if(!h)continue
-      for(const tile of vertices[v].tiles){
-        const t=g.map[tile]
-        if(tile!==g.robber&&type(t.type)&&t.number===sum)g.yields[h.owner][t.type]+=h.light?2:1
-      }
-    }
-    // Resolve each resource as one batch so turn order cannot affect production.
-    names.forEach((_,i)=>{
-      if(total(g.yields.map(a=>a[i]))>g.bank[i]){
-        g.shortage.push(i)
-        g.yields.forEach(a=>{a[i]=0})
-      }
-    })
-    g.yields.forEach((cards,i)=>pay(g.bank,g.players[i].bag,cards))
+    return
   }
-  const lack=g.shortage.length?'. В банке не хватает карт: '+g.shortage.map(i=>names[i]).join(', '):''
-  log(g,g.players[g.turn].name+' бросает кубики: '+dice.join(' + ')+' = '+sum+lack)
+  const {vertices}=graph(g.map)
+  g.houses.forEach((h,v)=>{
+    if(h)for(const tile of vertices[v].tiles){
+      const t=g.map[tile]
+      if(tile!==g.robber&&t.type<5&&t.number===sum)g.yields[h.owner][t.type]+=h.city?2:1
+    }
+  })
+  names.forEach((_,i)=>{
+    const claims=g.yields.filter(a=>a[i])
+    if(total(claims.map(a=>a[i]))<=g.bank[i])return
+    // The bank is short: a single claimant takes what is left, several claimants get nothing.
+    g.shortage.push(i)
+    claims.forEach(a=>{a[i]=claims.length===1?g.bank[i]:0})
+  })
+  g.yields.forEach((cards,i)=>{
+    pay(g.bank,g.players[i].bag,cards)
+    if(total(cards))log(g,i,g.players[i].name+' получает '+list(cards))
+  })
+  if(g.shortage.length)log(g,-1,'В банке не хватило: '+g.shortage.map(i=>names[i].toLowerCase()).join(', '))
 }
 
-export function economy(g,id,b){
-  const p=g.players[id],active=id===g.turn
-  check(g.phase==='play'&&!g.setup&&Number.isInteger(id)&&p)
+function steal(g,id,victimId){
+  const thief=g.players[id],victim=g.players[victimId]
+  let n=randomInt(total(victim.bag))
+  const type=victim.bag.findIndex(c=>(n-=c)<0)
+  victim.bag[type]--
+  thief.bag[type]++
+  g.victims=[]
+  g.stolen={n:(g.stolen?.n||0)+1,by:id,from:victimId,type}
+  log(g,id,thief.name+' крадёт карту у игрока '+victim.name)
+}
+
+export function robberAction(g,id,b){
+  const p=g.players[id]
   if(g.discards?.some(Boolean)){
-    check(b.op==='discard'&&g.discards[id]>0,'Сначала нужно завершить сброс')
-    check(valid(b.cards)&&total(b.cards)===g.discards[id]&&covers(p.bag,b.cards),'Проверь количество карт для сброса')
+    check(b.op==='discard'&&g.discards[id],'Ждём, пока все сбросят карты')
+    check(isCards(b.cards)&&total(b.cards)===g.discards[id]&&covers(p.bag,b.cards),'Нужно сбросить карт: '+g.discards[id])
     pay(p.bag,g.bank,b.cards)
-    log(g,p.name+' сбрасывает карт: '+g.discards[id])
+    log(g,id,p.name+' сбрасывает '+list(b.cards))
     g.discards[id]=0
     g.moveRobber=!g.discards.some(Boolean)
     return
   }
+  check(id===g.turn,'Сейчас ход другого игрока')
   if(g.moveRobber){
-    check(active&&b.op==='robber','Нужно переместить разбойника')
+    check(b.op==='robber','Сначала перемести грабителя')
     check(Number.isInteger(b.tile)&&g.map[b.tile]&&g.robber!==b.tile,'Выбери другой участок')
     g.robber=b.tile
     g.moveRobber=false
+    log(g,id,p.name+' перемещает грабителя')
     const {vertices}=graph(g.map)
-    g.victims=g.players.flatMap((other,i)=>i!==id&&total(other.bag)>0&&g.houses.some((h,v)=>h?.owner===i&&vertices[v].tiles.includes(b.tile))?[i]:[])
-    log(g,p.name+' перемещает разбойника')
+    g.victims=g.players.flatMap((other,i)=>i!==id&&total(other.bag)&&g.houses.some((h,v)=>h?.owner===i&&vertices[v].tiles.includes(b.tile))?[i]:[])
+    if(g.victims.length===1)steal(g,id,g.victims[0])
     return
   }
-  if(g.victims?.length){
-    check(active&&b.op==='steal'&&g.victims.includes(b.id),'Выбери соседнего соперника')
-    const victim=g.players[b.id]
-    check(total(victim.bag)>0,'У соперника нет сырья')
-    let target=randomInt(total(victim.bag))
-    const i=victim.bag.findIndex(n=>(target-=n)<0)
-    victim.bag[i]--;p.bag[i]++
-    g.victims=[]
-    log(g,p.name+' забирает случайную карту у игрока '+victim.name)
+  check(b.op==='steal'&&g.victims.includes(b.id),'Выбери, у кого украсть карту')
+  steal(g,id,b.id)
+}
+
+export function trade(g,id,b){
+  const p=g.players[id],active=id===g.turn
+  check(!g.mustRoll,'Торговать можно после броска кубиков')
+  if(b.op==='market'||b.op==='offer'){
+    const {give,want}=b
+    check(isCards(give)&&isCards(want)&&total(give)&&total(want),'Выбери карты с обеих сторон')
+    check(give.every((n,i)=>!n||!want[i]),'Нельзя менять ресурс на такой же')
+    check(covers(p.bag,give),'Не хватает карт')
+    if(b.op==='market'){
+      check(active,'С банком меняются в свой ход')
+      check(bankDeal(g,id,give,want),'Курс банка: '+names.map((n,i)=>give[i]?n.toLowerCase()+' '+rate(g,id,i)+':1':'').filter(Boolean).join(', '))
+      check(covers(g.bank,want),'В банке нет столько карт')
+      pay(p.bag,g.bank,give)
+      pay(g.bank,p.bag,want)
+      log(g,id,p.name+' меняет в банке '+list(give)+' на '+list(want))
+      return
+    }
+    check(g.players.length>1)
+    g.offers=g.offers.filter(o=>o.from!==id)
+    g.offers.push({code:token().slice(0,12),from:id,give:[...give],want:[...want],yes:[],no:[]})
+    log(g,id,p.name+' предлагает '+list(give)+' за '+list(want))
     return
   }
-  check(!g.mustRoll&&!g.freeRoads,'Торговля сейчас недоступна')
-  const {give,want}=b
-  if(b.op==='market'){
-    check(active&&type(give)&&type(want)&&give!==want,'Выбери разные виды сырья в свой ход')
-    const price=rate(g,id,give)
-    check(p.bag[give]>=price,'Не хватает ресурсов для обмена')
-    check(g.bank[want]>0,'В банке нет нужного сырья')
-    p.bag[give]-=price;g.bank[give]+=price
-    g.bank[want]--;p.bag[want]++
-    log(g,p.name+' меняет с банком '+price+' ('+names[give]+') на 1 ('+names[want]+')')
-    g.offer=null
-    return
-  }
-  if(b.op==='offer'){
-    check(valid(give)&&valid(want)&&total(give)&&total(want),'Укажи карты с обеих сторон')
-    check(give.every((v,i)=>!v||!want[i]),'Одно сырьё нельзя отдавать и получать одновременно')
-    check(covers(p.bag,give),'Не хватает карт для предложения')
-    g.offer={from:id,give:[...give],want:[...want],code:randomBytes(12).toString('hex')}
-    log(g,p.name+' предлагает обмен')
-    return
-  }
-  const o=g.offer
-  check(o,'Обмен закрыт')
+  const o=g.offers.find(o=>o.code===b.code)
+  check(o,'Это предложение уже закрыто')
   if(b.op==='cancel'){
-    check(active||o.from===id)
-    g.offer=null
+    check(o.from===id,'Это чужое предложение')
+    g.offers=g.offers.filter(x=>x!==o)
     return
   }
-  check(b.op==='accept'&&b.code===o.code,'Предложение изменилось')
-  check(o.from!==id&&(active||o.from===g.turn),'В сделке должен участвовать активный игрок')
-  const from=g.players[o.from]
-  check(covers(from.bag,o.give)&&covers(p.bag,o.want),'Не хватает ресурсов для сделки')
-  pay(from.bag,p.bag,o.give)
-  pay(p.bag,from.bag,o.want)
-  g.offer=null
-  log(g,from.name+' и '+p.name+' обменялись сырьём')
+  // Others answer the active player, who then picks a partner. Counteroffers go straight to the active player.
+  if(b.op==='reply'){
+    check(o.from!==id&&(active||o.from===g.turn),'Меняться можно только с тем, чей сейчас ход')
+    if(b.yes)check(covers(p.bag,o.want),'Не хватает карт')
+    o.yes=o.yes.filter(i=>i!==id)
+    o.no=o.no.filter(i=>i!==id)
+    ;(b.yes?o.yes:o.no).push(id)
+    if(active&&b.yes)return deal(g,o,id)
+    if(active)g.offers=g.offers.filter(x=>x!==o)
+    return
+  }
+  check(b.op==='deal'&&active&&o.from===id&&o.yes.includes(b.id),'Этот игрок ещё не согласился')
+  deal(g,o,b.id)
+}
+function deal(g,o,partner){
+  const a=g.players[o.from],b=g.players[partner]
+  check(covers(a.bag,o.give)&&covers(b.bag,o.want),'Карт для этой сделки уже нет')
+  pay(a.bag,b.bag,o.give)
+  pay(b.bag,a.bag,o.want)
+  g.offers=[]
+  log(g,o.from,a.name+' отдаёт '+list(o.give)+' игроку '+b.name+' за '+list(o.want))
+}
+// Hands change all the time, so drop promises nobody can keep any more.
+export function pruneOffers(g){
+  g.offers=g.offers.filter(o=>covers(g.players[o.from].bag,o.give))
+  for(const o of g.offers)o.yes=o.yes.filter(i=>covers(g.players[i].bag,o.want))
 }

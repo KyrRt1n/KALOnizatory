@@ -1,147 +1,283 @@
 import http from 'node:http'
 import fs from 'node:fs'
+import path from 'node:path'
 import {spawn} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
-import path from 'node:path'
-import {act,botStep,room,join,token,check} from './game.mjs'
+import {act,room,join,view,expire} from './game.mjs'
+import {writeMap} from './public/geo.mjs'
+import {botStep,botPending} from './bots.mjs'
+import {check,token,log,RuleError} from './util.mjs'
+
 const base=fileURLToPath(new URL('.',import.meta.url))
-const files=new Map(['index.html','app.mjs','rules.mjs','geo.mjs','art.mjs','style.css'].map(f=>['/'+(f==='index.html'?'':f),f]))
 const loop='127.0.0.1'
-export async function run({dir=path.join(base,'saves'),port=43130,testing=false}={}){
+const types={'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.svg':'image/svg+xml'}
+const files=new Map(fs.readdirSync(path.join(base,'public')).filter(f=>types[path.extname(f)]).map(f=>['/'+(f==='index.html'?'':f),f]))
+const local=path.join(base,'bin',process.platform==='win32'?'cloudflared.exe':'cloudflared')
+const HOLD=10000,OFFLINE=22000
+
+// Antivirus and backup tools briefly lock files on Windows, so file operations get a few more chances.
+function patiently(work){
+  for(let left=8;;left--){
+    try{return work()}
+    catch(e){
+      if(!left||!['EPERM','EBUSY','EACCES'].includes(e.code))throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,40)
+    }
+  }
+}
+function load(file){
+  if(!fs.existsSync(file))return null
+  const text=patiently(()=>fs.readFileSync(file,'utf8'))
+  try{
+    const g=JSON.parse(text)
+    if(Array.isArray(g.players)&&Array.isArray(g.map)&&g.settings&&['lobby','play','end'].includes(g.phase))return g
+  }catch{}
+  const aside=file+'.'+Date.now()+'.broken'
+  patiently(()=>fs.renameSync(file,aside))
+  console.error('Сохранение повреждено и отложено в '+aside)
+  return null
+}
+
+// The host plays through a listener bound to this PC. Guests get a second listener, the only one the tunnel can reach.
+export async function run({dir=path.join(base,'saves'),port=Number(process.env.PORT)||43130,maps=path.join(base,'maps'),testing=false,second=1000}={}){
+  fs.mkdirSync(maps,{recursive:true})
   fs.mkdirSync(dir,{recursive:true})
-  const file=path.join(dir,'table-v4.json')
-  let g=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null
-  let version=token(),online=new Map(),tunnel=null,link='',status='',timer
+  const file=path.join(dir,'table-v5.json')
+  let g=load(file)
+  const boot=token().slice(0,8)
+  const online=new Map(),waiting=new Set()
+  let seq=0,tunnel=null,link='',status='',timer,alarm,clock=null
+
+  function changed(){
+    seq++
+    for(const wake of [...waiting])wake()
+  }
+  // Polls are held open until something happens. Quick tunnels do not carry server-sent events.
+  const nextChange=res=>new Promise(resolve=>{
+    const wake=()=>{waiting.delete(wake);clearTimeout(limit);res.off('close',wake);resolve()}
+    const limit=setTimeout(wake,testing?50:HOLD)
+    waiting.add(wake)
+    res.once('close',wake)
+  })
   function automate(){
     clearTimeout(timer)
-    if(g?.phase==='play' && g.players[g.turn].bot)timer=setTimeout(()=>commit(botStep),testing?25:1050)
+    if(!g||g.phase!=='play'||!botPending(g))return
+    const rolls=g.rollId
+    timer=setTimeout(()=>{
+      try{commit(botStep)}catch(e){console.error('Бот не смог сходить, пробуем ещё раз:',e);timer=setTimeout(automate,1000)}
+    },testing?5:automate.rolls===rolls?1000:2600)
+    automate.rolls=rolls
   }
+  // Turn clock. Discards after a seven get their own short clock while the turn waits.
+  function wind(){
+    clearTimeout(alarm)
+    const limit=g?.settings.timer*second,now=Date.now()
+    const human=i=>!g.players[i].bot&&!g.players[i].auto
+    const discard=!!g?.discards.some(Boolean)
+    if(!limit||g.phase!=='play'||!(discard?g.discards.some((n,i)=>n&&human(i)):human(g.turn))){clock=null;return}
+    const turn=[g.serial,g.setup?.step,g.setup?.site].join()
+    if(clock?.turn!==turn||clock.discard!==discard){
+      const same=clock?.turn===turn
+      if(discard)clock={turn,discard,until:now+Math.min(limit,30*second),rest:same?clock.until-now:limit}
+      else clock={turn,discard,until:now+(same?Math.max(15*second,clock.rest):limit)}
+    }
+    alarm=setTimeout(()=>{
+      clock.until=Date.now()+15*second
+      try{commit(d=>{expire(d)})}catch(e){console.error('Таймер хода:',e);wind()}
+    },Math.max(0,clock.until-now))
+  }
+  const mapList=()=>fs.readdirSync(maps).filter(f=>f.toLowerCase().endsWith('.kal')).sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}))
   function commit(fn){
-    let draft=structuredClone(g)
-    const replace=v=>draft=v
-    const result=fn(draft,replace)
-    fs.writeFileSync(file+'.tmp',JSON.stringify(draft),{flush:true})
-    fs.renameSync(file+'.tmp',file)
-    g=draft;version=token();automate()
+    const draft=structuredClone(g)
+    const result=fn(draft)
+    if(result!==false)store(draft)
     return result
   }
-  const alive=p=>p.bot||Date.now()-(online.get(p.key)||0)<16000
-  function stop(){
-    const child=tunnel;tunnel=null;link='';status=''
+  function store(next){
+    patiently(()=>fs.writeFileSync(file+'.tmp',JSON.stringify(next),{flush:true}))
+    patiently(()=>fs.renameSync(file+'.tmp',file))
+    g=next
+    wind()
+    changed()
+    automate()
+  }
+  const alive=p=>p.bot||Date.now()-(online.get(p.key)||0)<OFFLINE
+
+  function disconnect(message=''){
+    const child=tunnel
+    tunnel=null;link='';status=message
     child?.kill()
+    changed()
   }
   function connect(){
-    check(!testing && !tunnel)
+    check(!testing&&!tunnel)
     status='Подключаем Cloudflare…'
-    const child=spawn(path.join(base,'bin','cloudflared.exe'),['tunnel','--no-autoupdate','--url',guestURL],{windowsHide:true,stdio:['ignore','pipe','pipe']})
-    tunnel=child
-    let buffer='',address='',ready=false
-    function read(chunk){
+    let child
+    try{child=tunnel=spawn(fs.existsSync(local)?local:'cloudflared',['tunnel','--no-autoupdate','--url',guestURL],{windowsHide:true,stdio:['ignore','pipe','pipe']})}
+    catch(e){
+      console.error(e)
+      return disconnect('cloudflared не запускается. Удали папку bin и запусти «Установить cloudflared.bat» ещё раз.')
+    }
+    let buffer='',address=''
+    const read=chunk=>{
       if(tunnel!==child)return
+      // A quick tunnel forgotten by Cloudflare (the PC slept) never recovers on its own.
+      if(link){
+        if(/Tunnel not found/i.test(chunk))disconnect('Cloudflare закрыл старую ссылку. Включи онлайн снова и отправь новую.')
+        return
+      }
       buffer=(buffer+chunk).slice(-8192)
-      address=address||buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i)?.[0]
-      ready ||= buffer.includes('Registered tunnel connection')
-      if(ready && address && !link){link=address;status=''}
+      address||=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i)?.[0]||''
+      if(address&&buffer.includes('Registered tunnel connection')){link=address;status='';changed()}
     }
-    child.stderr.on('data',read);child.stdout.on('data',read)
-    function fail(){
-      if(tunnel===child){stop();status='Нет соединения с Cloudflare. Проверь интернет и попробуй снова.'}
-    }
-    child.once('error',fail);child.once('exit',fail)
-    const limit=setTimeout(()=>{if(!link)fail()},45000)
-    limit.unref()
+    child.stderr.on('data',read)
+    child.stdout.on('data',read)
+    const fail=message=>{if(tunnel===child)disconnect(message)}
+    child.once('error',e=>fail(e.code==='ENOENT'?'На этом ПК нет cloudflared. Запусти «Установить cloudflared.bat» и попробуй снова.':'Cloudflare не запустился: '+e.message))
+    child.once('exit',()=>fail(link?'Соединение с Cloudflare оборвалось. Включи онлайн снова и отправь новую ссылку.':/429|Too Many Requests/i.test(buffer)?'Cloudflare просит подождать: слишком много новых ссылок подряд. Попробуй через несколько минут.':'Cloudflare не дал ссылку. Проверь интернет и попробуй снова.'))
+    setTimeout(()=>{if(!link)fail('Cloudflare не отвечает. Проверь интернет и попробуй снова.')},45000).unref()
+    changed()
   }
+
   function api(host,b){
     const {op}=b
-    let key=b.key
+    let key=typeof b.key==='string'?b.key:''
+    if(!host)check(g&&b.invite===g.invite,'Приглашение устарело. Попроси у ведущего новую ссылку.')
     if(op==='create'){
-      check(host && !g && b.version===version)
-      commit((_,replace)=>{
-        const fresh=room(b.name)
-        if(b.solo){act(fresh,0,{op:'bot'});act(fresh,0,{op:'bot'});act(fresh,0,{op:'start'})}
-        replace(fresh)
-      })
+      check(host&&!g,'Партия уже создана')
+      const fresh=room(b.name)
+      if(b.solo)for(const step of ['bot','bot','start'])act(fresh,0,{op:step})
+      store(fresh)
     }
-    if(!host)check(g && b.invite===g.invite,'Приглашение устарело. Попроси у ведущего новую ссылку.')
     if(op==='join'){
-      check(!host && !g.players.some(p=>p.key===key))
+      check(!host&&!g.players.some(p=>p.key===key))
       key=commit(d=>join(d,b.name))
     }
-    let id=host?0:g.players.findIndex((p,i)=>i>0 && !p.bot && p.key===key)
-    if(g && id>=0)online.set(g.players[id].key,Date.now())
-    if(!['poll','create','join'].includes(op)){
-      check(g && id>=0)
-      if(op==='online' || op==='offline'){
-        check(host)
-        if(op==='online')connect()
-        else stop()
-      }else{
-        check(version===b.version,'Партия уже изменилась. Повтори действие.')
-        if(op==='reset'){
-          check(host)
-          commit((_,replace)=>replace(null));stop();online.clear()
-        }else if(op==='skip'){
-          check(host && g.phase==='play' && !alive(g.players[g.turn]),'Игрок уже вернулся')
-          commit(d=>(d.setup||d.mustRoll)?botStep(d):act(d,d.turn,{op:'end'}))
-        }else commit(d=>act(d,id,b))
-      }
+    // A new tunnel means a new address, so browsers lose their key. A guest may take back a seat that is offline.
+    if(op==='claim'){
+      const p=g?.players[b.id]
+      check(!host&&Number.isInteger(b.id)&&b.id>0&&p&&!p.bot&&!alive(p),'Это место сейчас занято')
+      key=token()
+      commit(d=>{d.players[b.id].key=key;log(d,b.id,p.name+' снова за столом')})
     }
-    const out={host,id,version}
-    if(host)Object.assign(out,{status,active:!!tunnel,url:link?link+'/#'+g.invite:''})
+    const id=host?(g?0:-1):g.players.findIndex((p,i)=>i>0&&!p.bot&&p.key===key)
+    if(id>=0){
+      const p=g.players[id],back=!alive(p)
+      online.set(p.key,Date.now())
+      if(p.auto)commit(d=>{d.players[id].auto=false;log(d,id,p.name+' возвращается в игру')})
+      else if(back)changed()
+    }
+    if(['poll','create','join','claim'].includes(op))return snapshot(host,id,key)
+    check(id>=0,'Сначала займи место за столом')
+    if(['online','offline','reset','auto','open','save'].includes(op)){
+      check(host,'Это может сделать только ведущий')
+      if(op==='online')connect()
+      if(op==='offline')disconnect()
+      if(op==='reset'){
+        patiently(()=>fs.rmSync(file,{force:true}))
+        clearTimeout(timer)
+        g=null
+        wind()
+        online.clear()
+        disconnect()
+        return snapshot(true,-1)
+      }
+      if(op==='open'){
+        check(mapList().includes(b.file),'Такой карты в папке maps уже нет')
+        const text=fs.readFileSync(path.join(maps,b.file),'utf8')
+        commit(d=>{act(d,0,{op:'load',text})})
+      }
+      if(op==='save'){
+        check(g.phase==='lobby')
+        let n=1
+        while(fs.existsSync(path.join(maps,`Карта ${n}.kal`)))n++
+        const text=writeMap({...g,title:'Карта '+n})
+        fs.writeFileSync(path.join(maps,`Карта ${n}.kal`),text,{flag:'wx'})
+        commit(d=>{act(d,0,{op:'load',text})})
+      }
+      if(op==='auto'){
+        const p=g.players[b.id]
+        check(g.phase==='play'&&p&&b.id>0&&!alive(p),'Игрок уже вернулся')
+        commit(d=>{d.players[b.id].auto=true;log(d,b.id,'За '+p.name+' временно играет бот')})
+      }
+    }else commit(d=>{act(d,id,b)})
+    return snapshot(host,id,key)
+  }
+  function snapshot(host,id,key){
+    const out={host,id,boot,seq}
+    if(host)Object.assign(out,{status,active:!!tunnel,url:link&&g?link+'/#'+g.invite:'',...(g?.phase==='lobby'?{maps:mapList()}:{})})
+    else if(key&&id>=0)out.key=key
+    if(clock)out.left=Math.max(0,clock.until-Date.now())
     if(!g)return out
-    if(id<0)return {...out,phase:g.phase,count:g.players.length}
-    if(!host)out.key=key
-    out.game={...g,invite:undefined,players:g.players.map((p,i)=>({
-      name:p.name,bot:p.bot,online:alive(p),bag:i===id?p.bag:undefined,
-      restore:host && link && i && !p.bot ? out.url+'.'+p.key:undefined
-    }))}
+    if(id<0)return {...out,phase:g.phase,seats:g.players.map((p,i)=>({id:i,name:p.name,free:i>0&&!alive(p)}))}
+    out.game=view(g,id)
+    out.game.players.forEach((p,i)=>{p.online=alive(g.players[i])})
     return out
   }
+
   function server(host){
-    return http.createServer({requestTimeout:15000,headersTimeout:12000},async(req,res)=>{
+    return http.createServer({requestTimeout:15000,headersTimeout:12000,keepAliveTimeout:95000},async(req,res)=>{
       res.setHeader('Cache-Control','no-store')
-      res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+      res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
       res.setHeader('Referrer-Policy','no-referrer')
       res.setHeader('X-Content-Type-Options','nosniff')
       const send=(code,msg)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(msg))}
-      if(host && req.headers.host!==new URL(hostURL).host)return send(403,{})
-      if(req.method==='GET' && req.url==='/example.txt'){
-        res.setHeader('Content-Type','text/plain; charset=utf-8')
-        return res.end(fs.readFileSync(path.join(base,'Карта.txt')))
-      }
-      if(req.method==='GET' && files.has(req.url)){
-        const f=files.get(req.url),type=f.endsWith('.mjs')?'text/javascript':f.endsWith('.css')?'text/css':'text/html'
-        res.setHeader('Content-Type',type+'; charset=utf-8')
-        return res.end(fs.readFileSync(path.join(base,'public',f)))
-      }
-      if(req.url!=='/api'||req.method!=='POST')return send(404,{})
-      if(req.headers['content-type']!=='application/json'||(host && req.headers.origin!==hostURL))return send(403,{})
       try{
-        let s='';req.setEncoding('utf8')
-        for await(const chunk of req){s+=chunk;if(s.length>(host?16000:2048))return send(413,{})}
-        const data=JSON.parse(s)
-        check(data && typeof data.op==='string')
-        send(200,api(host,data))
+        // Other sites open in the host's browser must not be able to drive the game (DNS rebinding, CSRF).
+        if(host&&!hostNames.includes(req.headers.host))return send(403,{})
+        // Messengers like to append ?fbclid=… to links.
+        const page=req.url.split('?')[0].replace(/^\/index\.html$/,'/')
+        if(req.method==='GET'&&files.has(page)){
+          const f=files.get(page)
+          res.setHeader('Content-Type',types[path.extname(f)]+'; charset=utf-8')
+          return res.end(fs.readFileSync(path.join(base,'public',f)))
+        }
+        if(req.url!=='/api'||req.method!=='POST')return send(404,{})
+        if(req.headers['content-type']!=='application/json'||(host&&!hostNames.includes(req.headers.origin?.replace('http://',''))))return send(403,{})
+        let s=''
+        req.setEncoding('utf8')
+        for await(const chunk of req){s+=chunk;if(s.length>(host?16000:2048))return send(413,{error:'Слишком большой запрос'})}
+        let data
+        try{data=JSON.parse(s)}catch{check(false,'Ошибка запроса')}
+        check(data&&typeof data.op==='string','Ошибка запроса')
+        let answer=api(host,data)
+        if(data.op==='poll'&&data.boot===boot&&data.seq===seq){
+          await nextChange(res)
+          if(res.destroyed)return
+          answer=api(host,data)
+        }
+        send(200,answer)
       }catch(e){
-        if(e.code)console.error(e)
-        send(400,{error:e.code?'Ошибка сохранения на ПК ведущего':/^[А-ЯЁ]/.test(e.message)?e.message:'Ошибка запроса'})
+        if(res.headersSent||res.destroyed)return
+        if(!(e instanceof RuleError))console.error(e)
+        send(400,{error:e instanceof RuleError?e.message:'Сервер споткнулся на этом действии. Подробности в окне сервера.'})
       }
     })
   }
   const listen=(s,p)=>new Promise((resolve,reject)=>{
-    s.once('error',reject);s.listen(p,loop,()=>resolve('http://'+loop+':'+s.address().port))
+    s.once('error',reject)
+    s.listen(p,loop,()=>resolve('http://'+loop+':'+s.address().port))
   })
-  const local=server(true),guest=server(false)
-  const hostURL=await listen(local,port),guestURL=await listen(guest,0)
+  const hosts=server(true),guests=server(false)
+  const hostURL=await listen(hosts,port),guestURL=await listen(guests,0)
+  const hostNames=[loop,'localhost'].map(n=>n+':'+new URL(hostURL).port)
+  wind()
   automate()
-  return {hostURL,guestURL,close(){clearTimeout(timer);stop();local.close();guest.close();local.closeAllConnections();guest.closeAllConnections()}}
+  return {hostURL,guestURL,file,close(){
+    clearTimeout(timer)
+    clearTimeout(alarm)
+    tunnel?.kill()
+    tunnel=null
+    for(const s of [hosts,guests]){s.close();s.closeAllConnections()}
+  }}
 }
-if(process.argv[1]===fileURLToPath(import.meta.url)){
+
+if(process.argv[1]&&fs.realpathSync(process.argv[1])===fs.realpathSync(fileURLToPath(import.meta.url))){
   const app=await run().catch(e=>{
-    console.error(e.code==='EADDRINUSE'?'Порт занят. Если игра уже открыта, перейди на http://127.0.0.1:43130':e)
+    console.error(e.code==='EADDRINUSE'?'Порт занят. Если игра уже запущена, открой http://127.0.0.1:43130':e)
     process.exit(1)
   })
-  console.log('\n  МАЯКИ   •   '+app.hostURL+'\n\n  Оставь это окно открытым на время партии.\n  Для остановки нажми Ctrl+C. Игра сохраняется автоматически.\n')
+  console.log('\n  КАЛОНИЗАТОРЫ   '+app.hostURL+'\n\n  Не закрывай это окно, пока идёт партия.\n  Остановить: Ctrl+C. Игра сохраняется после каждого хода.\n')
   for(const s of ['SIGINT','SIGTERM','SIGHUP'])process.once(s,()=>{app.close();process.exit()})
   if(process.argv.includes('--open'))spawn('explorer.exe',[app.hostURL],{windowsHide:true}).on('error',()=>console.log('Открой адрес вручную.'))
 }
