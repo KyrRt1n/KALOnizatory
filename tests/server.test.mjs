@@ -169,3 +169,18 @@ test('the turn clock moves an idle table along and pauses for discards',async t=
   assert(s.game.round>=4,'раунд '+s.game.round)
   assert.equal((await post(false,{op:'poll',invite:code,key:a.key})).id,1)
 })
+
+test('the host can stop a game and bring everyone back to the lobby',async t=>{
+  const {post,invite}=await table(t)
+  await post(true,{op:'create',name:'Ведущий'})
+  const code=invite(),a=await post(false,{op:'join',name:'Гость',invite:code})
+  await post(true,{op:'settings',name:'goal',value:8})
+  const map=(await post(true,{op:'start'})).game.map
+  await post(false,{op:'again',invite:code,key:a.key},400)
+  const s=await post(true,{op:'again'})
+  assert.equal(s.game.phase,'lobby')
+  assert.equal(s.game.settings.goal,8)
+  assert.deepEqual(s.game.map,map)
+  assert.equal((await post(false,{op:'poll',invite:code,key:a.key})).id,1)
+  assert.equal((await post(true,{op:'start'})).game.phase,'play')
+})

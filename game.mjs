@@ -98,19 +98,26 @@ function lobby(g,id,b){
   if(b.op==='start')return start(g)
   if(b.op==='bot')return join(g,botNames.find(n=>!g.players.some(a=>a.name.toLowerCase()===n.toLowerCase())),true)
   check(b.op==='remove'&&Number.isInteger(b.id)&&b.id>0&&g.players[b.id])
+  // The list shifts after each removal, so a double click could hit the next player.
+  check(b.name===undefined||b.name===g.players[b.id].name,'Этот игрок уже убран')
   g.players.splice(b.id,1)
+}
+
+// Everyone keeps their seat, the settings stay. A finished game gets a new random map, a stopped one keeps its own.
+function toLobby(g,id){
+  check(id===0,'Это может сделать только ведущий')
+  const same=g.custom==='file'||g.phase==='play'
+  const board=defaultBoard(same?g.map:islands(g.map.length===19?2:3))
+  if(same)Object.assign(board,{ports:g.ports,title:g.title,description:g.description})
+  for(const p of g.players)Object.assign(p,{bag:empty(),dev:[],vp:0,knights:0,length:0,auto:false})
+  Object.assign(g,board,fresh())
 }
 
 export function act(g,id,b){
   check(g.players[id])
   if(g.phase==='lobby')return lobby(g,id,b)
-  if(g.phase==='end'){
-    check(b.op==='again'&&id===0,'Партия закончена')
-    const board=g.custom==='file'?defaultBoard(g.map):defaultBoard(islands(g.map.length===19?2:3))
-    if(g.custom==='file')Object.assign(board,{ports:g.ports,title:g.title,description:g.description})
-    for(const p of g.players)Object.assign(p,{bag:empty(),dev:[],vp:0,knights:0,length:0,auto:false})
-    return Object.assign(g,board,fresh())
-  }
+  if(b.op==='again')return toLobby(g,id)
+  check(g.phase==='play','Партия закончена')
   if(g.setup)return place(g,id,b)
   if(blocked(g)&&!g.freeRoads)robberAction(g,id,b)
   else if(['market','offer','cancel','reply','deal'].includes(b.op)){

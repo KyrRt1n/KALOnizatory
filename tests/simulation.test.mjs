@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {room,act} from '../game.mjs'
 import {total} from '../util.mjs'
-import {points,graph,piecesLeft,supply} from '../public/rules.mjs'
+import {points,graph,piecesLeft,supply,spots} from '../public/rules.mjs'
 import {botStep,botPending,botMove} from '../bots.mjs'
 
 function botGame(n,settings={}){
@@ -29,12 +29,20 @@ function finished(g){
   for(const {a,b} of edges)assert(!g.houses[a]||!g.houses[b],'правило расстояния')
   assert.equal(vertices.length,g.houses.length)
 }
+// No gambling cards, no sites and no cities left for anyone: nobody can score any more, whoever plays.
+function exhausted(g){
+  const free={mustRoll:false,discards:[],moveRobber:false,victims:[],freeRoads:0}
+  return !g.deck.length&&g.players.every((_,turn)=>['house','city'].every(type=>!spots({...g,...free,turn},turn,type).length))
+}
 // Half of the games go through the bare decision, so a refused idea fails here instead of being papered over.
 function play(g,bare){
   const limit=300*g.players.length+1000
   let steps=0
   for(;g.phase==='play';steps++){
-    assert(steps<limit,'партия затянулась')
+    if(steps>=limit){
+      assert(g.settings.goal>10&&exhausted(g),'партия затянулась')
+      return steps
+    }
     assert(botPending(g))
     if(bare){const move=botMove(g);act(g,move.id,move.op)}
     else assert.equal(botStep(g),true)
@@ -54,7 +62,7 @@ for(let n=2;n<=6;n++)test(n+' ботов: 40 партий до победы',t=>
   const mean=a=>(total(a)/a.length).toFixed(1)
   t.diagnostic(`${n} игроков: кругов ${mean(rounds)} (${Math.min(...rounds)}-${Math.max(...rounds)}), шагов ${mean(steps)} (макс ${Math.max(...steps)})`)
 })
-// From about 13 points on a full table can run out of sites and cards before anyone wins, so longer goals are not played here.
+// With a high goal a full table can run out of sites and cards before anyone wins. Only that excuses an unfinished game.
 test('другие настройки: короткая и длинная партия, маленькая и большая рука',()=>{
   for(const settings of [{goal:5,hand:5},{goal:12,hand:5},{goal:12,hand:20}])for(let k=0;k<4;k++)play(botGame(4,settings),k%2)
 })

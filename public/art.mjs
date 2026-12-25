@@ -86,7 +86,7 @@ const piece={
   city:color=>f('M-18 12V-3L-9-12 0-3V-19L8-26 17-19V12Z',color,`stroke="${ink}" stroke-width="2.5"`)+f('M-21-2L-9-14 1-4-2 0-9-7-18 1ZM-3-17L8-28 20-17 16-14 8-21 0-14Z','#fff',`stroke="${ink}" stroke-width="2"`)+f('M-12 2h6v6h-6zM5-9h6v6H5z','#fff')
 }
 const robber=c(0,-22,9,ink,'stroke="#fff" stroke-width="2.5"')+f('M-13 12Q-12-12 0-13T13 12Z',ink,'stroke="#fff" stroke-width="2.5"')+c(-3,-23,1.6,'#fff')+c(3,-23,1.6,'#fff')
-const spot=(key,x,y,art,label,chosen,r=20)=>`<g transform="translate(${x} ${y})" data-spot="${key}" class="spot${chosen?' chosen':''}" role="button" tabindex="0" aria-label="${label}">${c(0,0,r,'transparent')}${art}</g>`
+const spot=(key,x,y,art,label,chosen,r=26)=>`<g transform="translate(${x} ${y})" data-spot="${key}" class="spot${chosen?' chosen':''}" role="button" tabindex="0" aria-label="${label}">${c(0,0,r,'transparent')}${art}</g>`
 
 // Everything that changes during play. ui: {me, mode, chosen, fresh:Set, lit}
 export function pieces(g,ui){
@@ -107,7 +107,7 @@ export function pieces(g,ui){
   if(mode==='road')for(const i of spots(g,me,'road')){
     const p=vertices[edges[i].a],q=vertices[edges[i].b],key='edge-'+i
     const angle=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI
-    out+=spot(key,(p.x+q.x)/2,(p.y+q.y)/2,`<g transform="rotate(${angle})">${s('M-15 0H15',mine,13,'stroke-linecap="round" class="halo"')}${s('M-15 0H15','#fff',7,'stroke-linecap="round" class="core"')}</g>`,'Построить дорогу',chosen===key,16)
+    out+=spot(key,(p.x+q.x)/2,(p.y+q.y)/2,`<g transform="rotate(${angle})">${s('M-15 0H15',mine,13,'stroke-linecap="round" class="halo"')}${s('M-15 0H15','#fff',7,'stroke-linecap="round" class="core"')}</g>`,'Построить дорогу',chosen===key,23)
   }
   g.houses.forEach((h,i)=>{
     const {x,y}=vertices[i]
