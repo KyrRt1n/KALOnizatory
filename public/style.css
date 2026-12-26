@@ -299,25 +299,24 @@ dialog .bank{padding:14px 0 0}
 #last button svg{height:22px;width:22px}
 #dock>.review{align-items:center;justify-content:center;flex-wrap:wrap}
 .review .row{display:flex;gap:8px}
-dialog:has(.rolls){width:min(620px,96vw)}
-.rolls{display:grid;gap:6px;padding:14px;background:var(--deep);border-radius:12px;margin:16px 0;color:white;text-align:center}
-.bin{display:grid;grid-template-columns:34px minmax(0,1fr) 60px;align-items:center;justify-items:center;gap:6px}
-.bin div{display:flex;flex-direction:row-reverse;justify-content:flex-end;align-items:center;gap:6px;width:100%;padding-right:36px}
-.bin i{width:var(--share);height:20px;background:#66cdf6;border-radius:0 5px 5px 0;flex:none;min-width:2px}
-.bin strong{font-size:18px;font-weight:900}
+dialog:has(.rolls){width:min(698px,96vw)}
+.rolls{display:grid;grid-template-columns:repeat(11,1fr);padding:16px 10px 12px;background:var(--deep);border-radius:12px;margin:16px 0;color:white;text-align:center}
+.bin{min-width:0;display:grid;justify-items:center;gap:6px}
+.bin div{height:clamp(105px,28dvh,190px);padding-top:30px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;width:100%}
+.bin i{height:var(--share);background:#66cdf6;border-radius:6px 6px 0 0;width:65%;flex:none;min-height:2px}
+.bin strong{font-size:19px;font-weight:900}
 .bin.peak i{background:var(--sun)}
 .bin.peak strong{color:var(--sun)}
-.bin b{grid-area:1/1;background:white;color:var(--ink);border-radius:50%;width:32px;line-height:32px;font-size:18px;font-weight:900}
+.bin b{background:white;color:var(--ink);border-radius:50%;width:36px;line-height:36px;font-size:20px;font-weight:900}
 .bin:nth-child(6) b{color:var(--alert)}
-.bin small{justify-self:end;font-size:14px;font-weight:700}
-@media(max-width:690px),(max-height:740px){
- dialog:has(.rolls){padding:14px}
- .rolls{gap:5px;padding:10px}
- .bin{grid-template-columns:30px minmax(0,1fr) 57px}
- .bin div{padding-right:30px}
- .bin i{height:18px}
- .bin b{width:28px;line-height:28px;font-size:16px}
- .bin strong{font-size:16px}
+.bin small{font-size:14px;font-weight:700}
+@media(max-width:690px){
+ dialog:has(.rolls){padding:14px 8px}
+ dialog:has(.rolls) h2{font-size:clamp(19px,5.8vw,26px)}
+ .rolls{padding-inline:4px}
+ .bin b{width:min(7vw,36px);line-height:min(7vw,36px);font-size:min(4vw,20px)}
+ .bin strong{font-size:min(4vw,19px)}
+ .bin small{font-size:min(2.55vw,14px);letter-spacing:-.04em}
 }
 @media(max-width:900px){
  #last button{padding:5px}
