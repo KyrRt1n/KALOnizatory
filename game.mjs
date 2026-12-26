@@ -11,7 +11,7 @@ function player(name,bot=false){
   return {name:name.trim(),bot,auto:false,key:token(),bag:empty(),dev:[],vp:0,knights:0,length:0,finds:0,ports:0}
 }
 const fresh=()=>({
-  phase:'lobby',log:[],turn:0,first:0,round:1,serial:0,setup:null,mustRoll:false,dice:[],rollId:0,yields:[],shortage:[],bank:empty(),deck:[],
+  phase:'lobby',log:[],turn:0,first:0,round:1,serial:0,setup:null,mustRoll:false,dice:[],rollId:0,rollHistory:[],matchId:null,rollCounts:Array(11).fill(0),yields:[],shortage:[],bank:empty(),deck:[],
   discards:[],moveRobber:false,victims:[],stolen:null,offers:[],played:false,freeRoads:0,army:null,longest:null,harbor:null,winner:null,paused:null
 })
 export const room=name=>({invite:token(),custom:false,shape:'land',settings:{...defaults},players:[player(name)],...defaultBoard(),...fresh()})
@@ -41,7 +41,7 @@ export function join(g,name,bot=false){
 function start(g){
   check(g.players.length>=2,'Нужно хотя бы два игрока')
   check(capacity(g)>=g.players.length,'На этой карте не хватит места на всех. Выбери карту побольше'+(g.settings.river?' или выключи реку':''))
-  Object.assign(g,fresh(),{phase:'play',setup:{step:0,site:null},bank:Array(5).fill(supply(g.players.length)),first:randomInt(g.players.length)})
+  Object.assign(g,fresh(),{matchId:Date.now()+'-'+token().slice(0,8),phase:'play',setup:{step:0,site:null},bank:Array(5).fill(supply(g.players.length)),first:randomInt(g.players.length)})
   g.turn=g.first
   initCards(g)
   log(g,-1,'Первым ходит '+g.players[g.turn].name)
@@ -204,7 +204,7 @@ export function expire(g){
 // What one player is allowed to know. id -1 is a spectator.
 export function view(g,id){
   const over=g.phase==='end'
-  const {invite,deck,stolen,...open}=g
+  const {invite,deck,stolen,rollHistory,matchId,...open}=g
   return {...open,deck:deck.length,
     stolen:stolen&&{...stolen,type:[stolen.by,stolen.from].includes(id)?stolen.type:null},
     players:g.players.map(({key,bag,dev,vp,...p},i)=>({...p,

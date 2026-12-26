@@ -1,7 +1,7 @@
 import {geo,defaultPorts,radiusOf,WATER} from './geo.mjs'
 export {radiusOf}
 
-export const names=['Дерево','Камень','Зерно','Глина','Овцы']
+export const names=['Дерево','Камень','Зерно','Глина','Бараны']
 // Resource ids remain stable in saved games and network payloads.
 export const resourceOrder=[0,3,2,4,1]
 export const discardCount=(cards,limit)=>cards>limit?Math.floor(cards/2):0
@@ -271,4 +271,15 @@ export function build(g,id,kind,index){
 export function spots(g,id,type){
   const kind=type==='road'?'edge':'vertex'
   return (kind==='edge'?g.roads:g.houses).flatMap((_,i)=>build(g,id,kind,i)?.type===type?[i]:[])
+}
+
+// Bins 0..10 correspond to sums 2..12. Older saves have only a truncated log.
+export function rollCounts(g){
+  if(g.rollCounts)return g.rollCounts
+  const counts=Array(11).fill(0)
+  for(const entry of g.log){
+    const match=entry.text.match(/ выбрасывает ([2-9]|1[012])$/)
+    if(match&&entry.text===g.players[entry.id]?.name+match[0])counts[Number(match[1])-2]++
+  }
+  return counts
 }

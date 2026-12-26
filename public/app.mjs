@@ -1,4 +1,4 @@
-import {names,resourceOrder,discardCount,points,graph,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
+import {rollCounts,names,resourceOrder,discardCount,points,graph,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
 import {terrain,pieces,bounds,icon,sprite,colors,resourceColors} from './art.mjs'
 import {play,unlock,mute} from './sound.mjs'
 
@@ -22,6 +22,7 @@ mute(silent)
 let dot=Math.min(2,Math.max(.5,Number(memory.get('dot'))||1))
 let key=memory.get('seat-'+invite)||''
 let state=null,g=null,me=-1
+let inspecting=false
 let mode=null,chosen='',tray=null,lit=0,gains=null,endsAt=0,fresh=new Set()
 let queued=null,rolling=false,busy=false,busySince=0,dialogName='',mapDrawn='',toastTimer,litTimer
 const preview=defaultBoard()
@@ -173,7 +174,7 @@ const bankView=()=>`<div class="bank"><header><h3>Банк</h3><span>Гэмбл�
   const r=rate(g,me,i)
   return `<li title="${names[i]}: в банке ${n}, твой курс ${r} к 1"><span class="chip" ${res(i)}>${icon('r'+i,24)}${n}</span><span class="${r<4?'better':''}">${r}:1</span></li>`
 }).join('')}</ul></div>`
-const logView=()=>`<ol class="log">${g.log.toReversed().map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}><svg class="log-dot" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5.25" stroke="white" stroke-width="1.5" fill="var(--color,#fff)"/></svg>${esc(l.text).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${res(i)} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
+const logView=()=>`<ol class="log">${g.log.toReversed().map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}><svg class="log-dot" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5.25" stroke="white" stroke-width="1.5" fill="var(--color,#fff)"/></svg>${esc(l.text.replace(/ крутит гэмблу$/,' гэмблит')).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${res(i)} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
 
 function dockView(){
   const p=g.players[me],left=piecesLeft(g,me)
@@ -183,6 +184,7 @@ function dockView(){
     const all=p.dev.filter(d=>d.type===type)
     return `<button class="card${canPlay(type)?'':' off'}" data-do="dev-${type}" ${paint(faces[type][1])} title="${cards[type][0]}. ${cards[type][1]}" aria-label="${cards[type][0]}, ${all.length}">${icon(type,34)}<small>${faces[type][0]}</small>${all.length>1?`<b class="count">×${all.length}</b>`:''}</button>`
   }).join('')
+  if(g.phase==='end')return '<div class="review"><div class="hand">'+hand+'</div>'+(dev?'<div class="hand dev">'+dev+'</div>':'')+'<div class="row">'+btn('stats','Статистика')+btn('results','Итоги партии','main')+'</div></div>'
   const make=(type,label,extra)=>`<button data-do="${type==='card'?'buy':'mode-'+type}" ${canMake(type)?'':'disabled'} aria-pressed="${free()&&mode===type}">${extra===undefined?'':`<small title="Осталось">${extra}</small>`}${icon(type,26)}<span>${label}</span>${price(costs[type],p.bag)}</button>`
   const canTrade=playing()&&!g.setup&&!g.mustRoll&&!settling()&&!g.freeRoads
   const main=myTurn()&&!g.setup?(g.mustRoll?btn('roll','Бросить кубики','main',!!settling()||!!g.freeRoads):btn('end','Закончить ход','main',!free())):''
@@ -262,7 +264,7 @@ function trayView(){
     <div class="foot">${myTurn()?btn('market','Обменять в банке','main',!bankReady):''}${btn('offer',target,myTurn()?'':'main',!filled||clash)}</div>`
 }
 function resultView(){
-  if(g?.phase!=='end')return ''
+  if(g?.phase!=='end'||inspecting)return ''
   const order=g.players.map((_,i)=>i).sort((a,b)=>points(g,b)-points(g,a)||(b===g.winner)-(a===g.winner))
   const line=i=>{
     const own=g.houses.filter(h=>h?.owner===i),cities=own.filter(h=>h.city).length,houses=own.length-cities
@@ -273,11 +275,12 @@ function resultView(){
     if(g.harbor===i)parts.push('хозяин гавани')
     return `<div class="place" ${paint(colors[i])}><b>${esc(g.players[i].name)}</b><strong>${points(g,i)}</strong><small>${parts.join(', ')}</small></div>`
   }
-  return `<div><h2>${g.winner===me?'Победа твоя!':'Победа: '+esc(g.players[g.winner].name)}</h2>${order.map(line).join('')}<div class="foot">${state.host?btn('again','Вернуться в лобби','main'):'<p class="hint">Ведущий может вернуть всех в лобби и начать ещё одну партию.</p>'}</div></div>`
+  return `<div><h2>${g.winner===me?'Победа твоя!':'Победа: '+esc(g.players[g.winner].name)}</h2>${order.map(line).join('')}<div class="foot">${btn('inspect','Осмотреть игру','dark')}${btn('stats','Статистика бросков')}</div><div class="foot">${state.host?btn('again','Вернуться в лобби','main'):'<p class="hint">Ведущий может вернуть всех в лобби и начать ещё одну партию.</p>'}</div></div>`
 }
 
 const newest=()=>document.querySelectorAll('.log').forEach(el=>{if(!el.reading)el.scrollTop=el.scrollHeight})
 function render(){
+  if(g?.phase!=='end')inspecting=false
   const screen=!g?'home':g.phase==='lobby'?'lobby':'play'
   document.body.dataset.screen=screen
   const nick=$('#nick'),typed=nick?.value,focused=document.activeElement===nick&&nick
@@ -307,7 +310,7 @@ function render(){
     $('#players').style.setProperty('--cols',g.players.length>4?3:g.players.length)
     put('#side',bankView()+logView())
     put('#dock',dockView())
-    put('#last',g.dice.length?g.dice.map(face).join(''):'')
+    put('#last',g.phase==='play'?'<button type="button" data-do="stats" title="Статистика бросков" aria-label="Статистика бросков"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20V8" fill="none" stroke="currentColor" stroke-width="4"/></svg></button>'+g.dice.map(face).join(''):'')
     $('#last').title=(g.mustRoll?'Прошлый бросок: ':'Бросок: ')+total(g.dice)
     $('#last').classList.toggle('old',g.mustRoll)
     const [text,mine]=playing()?promptView():['',false]
@@ -322,10 +325,12 @@ function render(){
   $('#pause').hidden=!paused()
   positionBuy()
   put('#result',resultView())
-  $('#result').hidden=g?.phase!=='end'
+  const results=g?.phase==='end'&&!inspecting
+  $('#app').inert=results
+  $('#result').hidden=!results
   newest()
   document.title=myTurn()||g?.discards?.[me]?'● Твой ход — Калонизаторы':'Калонизаторы'
-  if($('dialog').open&&['settings','info'].includes(dialogName))openDialog(dialogName)
+  if($('dialog').open&&['settings','info','stats'].includes(dialogName))openDialog(dialogName)
 }
 const btnless=(action,label)=>`<button data-do="${action}">${label}</button>`
 function trayAllowed(){
@@ -337,11 +342,24 @@ function trayAllowed(){
   return canPlay(tray.kind)
 }
 
+function statsView(){
+  const bins=rollCounts(g),known=total(bins),high=Math.max(...bins),low=Math.min(...bins)
+  const sums=n=>bins.flatMap((v,i)=>v===n?[i+2]:[]).join(', ')
+  const summary=known<g.rollId?'Учтено '+known+' из '+g.rollId+' бросков. Проценты рассчитаны по доступным данным.':count(known,'бросок','броска','бросков')+' за партию'
+  const rows=bins.map((n,i)=>{
+    const pct=known?(100*n/known).toLocaleString('ru-RU',{maximumFractionDigits:1}):'0'
+    return '<div class="bin'+(n&&n===high?' peak':'')+'"><div><strong>'+n+'</strong><i style="--share:'+100*n/(high||1)+'%"></i></div><b>'+(i+2)+'</b><small>'+pct+'%</small></div>'
+  }).join('')
+  return '<h2>Статистика бросков</h2><p>'+summary+'</p><div class="rolls">'+rows+'</div>'+
+    (!known?'<p>Ждём первого броска.</p>':high===low?'<p>Все суммы выпадали поровну.</p>':'<p>Чаще всего: <b>'+sums(high)+'</b>　'+(low?'Реже всего':'Не выпадали')+': <b>'+sums(low)+'</b></p>')
+}
+
 /* Dialogs */
 function openDialog(name){
   dialogName=name
   const d=$('dialog')
   let html=''
+  if(name==='stats')html=statsView()
   if(name==='rules')html=`<h2>Как играть</h2><p>Побеждает тот, кто первым в свой ход наберёт ${(g?.settings||defaults).goal} очков.</p>
     <h3>Начало</h3><p>Каждый ставит два поселения с дорогами. Второй круг идёт в обратном порядке, и второе поселение сразу приносит по карте с соседних участков. Между поселениями всегда остаётся хотя бы один свободный перекрёсток.</p>
     <h3>Ход</h3><p>Брось два кубика. Участки, на которых стоит эта сумма, дают ресурсы всем соседям: поселению одну карту, городу две. Чем больше точек под числом, тем чаще оно выпадает. Потом торгуйся и строй сколько хватит карт.</p>
@@ -497,6 +515,7 @@ function apply(data){
   if(state?.url&&!data.url&&data.status)toast(data.status)
   state=data
   g=data.game||null
+  if(before?.phase!==g?.phase&&$('dialog').open)$('dialog').close()
   me=data.id
   endsAt=data.endsAt
   fresh=before&&g?difference(before,g):new Set()
@@ -648,6 +667,13 @@ async function perform(action,el){
   }
   if(verb==='mode'){mode=a==='off'||mode===a?null:a;chosen='';tray=null;return render()}
   if(verb==='trade'){tray=tray?null:{kind:'trade',give:none(),want:none()};mode=null;return render()}
+  if(verb==='stats')return openDialog('stats')
+  if(verb==='inspect'||verb==='results'){
+    inspecting=verb==='inspect'
+    render()
+    $(inspecting?'[data-do="results"]':'[data-do="inspect"]')?.focus({preventScroll:true})
+    return
+  }
   if(verb==='fit')return fit()
   if(verb==='pause'||verb==='resume')return send('pause',{on:verb==='pause'})
   if(verb==='buy'){
@@ -709,6 +735,7 @@ document.addEventListener('keydown',e=>{
   const spot=e.target.closest?.('[data-spot]')
   if(spot&&(e.key==='Enter'||e.key===' ')){e.preventDefault();chooseSpot(spot.dataset.spot)}
   if(e.target.id==='nick'&&e.key==='Enter')$('#lobby .main').click()
+  if(e.key==='Escape'&&inspecting&&!$('dialog').open)return perform('results')
   if(e.key==='Escape'&&(mode||tray)&&!$('dialog').open&&tray?.kind!=='discard'){tray=null;mode=null;chosen='';if(g)render()}
 })
 document.addEventListener('scroll',e=>{

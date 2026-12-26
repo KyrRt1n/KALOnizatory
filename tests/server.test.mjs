@@ -45,6 +45,18 @@ test('host and guests play the setup, a restart keeps the table',async t=>{
   const after=await post(false,{op:'poll',invite,key:a.key})
   for(const g of [before.game,after.game])g.players.forEach(p=>delete p.online)
   assert.deepEqual(after.game,before.game)
+  assert(!('rollHistory' in after.game))
+  await post(true,{op:'again'})
+  const folder=path.join(box.dir,'dice')
+  const [file]=fs.readdirSync(folder)
+  const archive=JSON.parse(fs.readFileSync(path.join(folder,file),'utf8'))
+  assert.equal(archive.complete,true)
+  assert.equal(archive.total,1)
+  assert.equal(archive.rolls[0].player,s.game.turn)
+  assert.deepEqual(archive.rolls[0].dice,s.game.dice)
+  assert.equal(archive.sums[s.game.dice[0]+s.game.dice[1]],1)
+  await post(true,{op:'start'})
+  assert.equal(fs.readdirSync(folder).length,2)
 })
 
 test('guests never receive secrets and cannot use host actions',async t=>{

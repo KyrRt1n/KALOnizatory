@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {resourceOrder, names, discardCount} from '../public/rules.mjs'
 
 test('display order preserves the original resource ids',()=>{
-  assert.deepEqual(resourceOrder.map(i=>names[i]),['Дерево','Глина','Зерно','Овцы','Камень'])
+  assert.deepEqual(resourceOrder.map(i=>names[i]),['Дерево','Глина','Зерно','Бараны','Камень'])
   assert.deepEqual(resourceOrder.map(i=>[10,20,30,40,50][i]),[10,40,30,50,20])
 })
 

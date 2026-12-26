@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto'
-import {graph,names,discardCount,rate,bankDeal,blocked,jungle,robberTiles} from './public/rules.mjs'
+import {graph,names,rollCounts,discardCount,rate,bankDeal,blocked,jungle,robberTiles} from './public/rules.mjs'
 import {check,log,pay,total,empty,covers,isCards,token} from './util.mjs'
 
 // {0:2} is two cards of resource 0. The client draws it as an icon.
@@ -11,7 +11,10 @@ export function roll(g,dice=[randomInt(1,7),randomInt(1,7)]){
   const sum=total(dice)
   g.mustRoll=false
   g.dice=dice
+  g.rollCounts=rollCounts(g)
+  g.rollCounts[sum-2]++
   g.rollId++
+  ;(g.rollHistory??=[]).push({number:g.rollId,round:g.round,player:g.turn,dice:[...dice],sum})
   g.yields=g.players.map(empty)
   g.shortage=[]
   log(g,g.turn,g.players[g.turn].name+' выбрасывает '+sum)
@@ -55,7 +58,7 @@ function steal(g,id,victimId){
   thief.bag[type]++
   g.victims=[]
   g.stolen={n:(g.stolen?.n||0)+1,by:id,from:victimId,type}
-  log(g,id,thief.name+' крадёт карту у игрока '+victim.name)
+  log(g,id,thief.name+' крадёт {'+type+':1} у игрока '+victim.name)
 }
 
 export function robberAction(g,id,b){

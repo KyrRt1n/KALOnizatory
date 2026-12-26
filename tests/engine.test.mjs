@@ -10,7 +10,7 @@ import {names,points,graph,defaultBoard,islands,spots,rate,costs,piecesLeft,defa
 import {botStep,botPending,botMove} from '../bots.mjs'
 
 // Expected values come from the printed Catan rules. Resources are looked up by name, not by position.
-const [W,O,G,B,S]=['Дерево','Камень','Зерно','Глина','Овцы'].map(n=>names.indexOf(n))
+const [W,O,G,B,S]=['Дерево','Камень','Зерно','Глина','Бараны'].map(n=>names.indexOf(n))
 const cards=o=>{const a=[0,0,0,0,0];for(const [i,n] of Object.entries(o))a[i]=n;return a}
 const ROAD=cards({[W]:1,[B]:1}),HOUSE=cards({[W]:1,[B]:1,[G]:1,[S]:1}),CITY=cards({[O]:3,[G]:2}),CARD=cards({[O]:1,[G]:1,[S]:1})
 const text=`Проба
@@ -962,13 +962,14 @@ describe('что видно игроку',()=>{
       assert.equal(seen.stolen.type,id===0||id===1?g.stolen.type:null)
       if(id!==0&&id!==1)assert.deepEqual(view(disguise(g,id),id),seen)
     }
-    assert(!/\{/.test(g.log[0].text)&&!names.some(n=>g.log[0].text.toLowerCase().includes(n.toLowerCase())),'журнал не называет украденную карту')
+    for(let i=0;i<4;i++)assert.equal(view(g,i).log[0].text,g.players[0].name+' крадёт {'+g.stolen.type+':1} у игрока '+g.players[1].name)
   })
   test('журнал не раскрывает купленную карту',()=>{
     const g=midgame(2)
     give(g,0,CARD)
     g.deck=['monopoly']
     go(g,0,{op:'buy'})
+    assert.equal(g.log[0].text,g.players[0].name+' гэмблит')
     assert.doesNotMatch(JSON.stringify(view(g,1)),/monopoly|Монополия/)
   })
   test('в конце партии видны очки, но не карты в руках',()=>{
@@ -1297,4 +1298,31 @@ test('выбор карты: тип отдельно от размера, без
   refuse(g,0,{op:'start'})
   pick({shape:'isles',size:4})
   act(g,0,{op:'start'})
+})
+
+test('Статистика сумм переживает очистку журнала и сбрасывается в лобби',()=>{
+  const g=midgame(2)
+  for(let i=0;i<90;i++){
+    g.mustRoll=true
+    roll(g,[1,1])
+  }
+  g.mustRoll=true
+  roll(g,[6,6])
+  g.mustRoll=true
+  roll(g,[3,4])
+  assert.deepEqual(view(g,1).rollCounts,[90,0,0,0,0,1,0,0,0,0,1])
+  g.phase='end'
+  act(g,0,{op:'again'})
+  assert.deepEqual(g.rollCounts,Array(11).fill(0))
+})
+
+test('В старой партии учитываются известные броски и каждый новый ровно один раз',()=>{
+  const g=midgame(2)
+  delete g.rollCounts
+  g.rollId=67
+  g.log=[{id:0,text:'И0 выбрасывает 10'},{id:1,text:'И1 выбрасывает 7'}]
+  g.mustRoll=true
+  roll(g,[4,6])
+  assert.deepEqual(g.rollCounts,[0,0,0,0,0,1,0,0,2,0,0])
+  assert.equal(g.rollId,68)
 })

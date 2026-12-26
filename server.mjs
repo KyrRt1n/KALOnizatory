@@ -6,7 +6,7 @@ import path from 'node:path'
 import {spawn} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {act,room,join,view,expire} from './game.mjs'
-import {blocked} from './public/rules.mjs'
+import {blocked,rollCounts} from './public/rules.mjs'
 import {writeMap} from './public/geo.mjs'
 import {botStep,botPending} from './bots.mjs'
 import {check,token,log,RuleError} from './util.mjs'
@@ -47,6 +47,31 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
   fs.mkdirSync(dir,{recursive:true})
   const file=path.join(dir,'table-v5.json')
   let g=load(file)
+  function writeJSON(target,data){
+    patiently(()=>fs.writeFileSync(target+'.tmp',JSON.stringify(data),{flush:true}))
+    patiently(()=>fs.renameSync(target+'.tmp',target))
+  }
+  function archive(game){
+    if(!game||game.phase==='lobby')return
+    const folder=path.join(dir,'dice')
+    fs.mkdirSync(folder,{recursive:true})
+    check(/^\d+-[a-f0-9]{8}$/.test(game.matchId))
+    const rolls=game.rollHistory||[]
+    writeJSON(path.join(folder,game.matchId+'.json'),{
+      players:game.players.map(p=>p.name),total:game.rollId,
+      complete:rolls.length===game.rollId,
+      sums:Object.fromEntries(rollCounts(game).map((n,i)=>[i+2,n])),rolls
+    })
+  }
+  // Repair the separate archive from the last committed turn after an interruption.
+  if(g&&g.phase!=='lobby'){
+    if(!g.matchId){
+      g.matchId=Date.now()+'-'+token().slice(0,8)
+      g.rollCounts=rollCounts(g)
+      writeJSON(file,g)
+    }
+    archive(g)
+  }
   const boot=token().slice(0,8)
   const online=new Map(),waiting=new Set()
   let seq=0,tunnel=null,link='',status='',timer,alarm,clock=null
@@ -108,9 +133,13 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
     return result
   }
   function store(next){
-    patiently(()=>fs.writeFileSync(file+'.tmp',JSON.stringify(next),{flush:true}))
-    patiently(()=>fs.renameSync(file+'.tmp',file))
+    const update=next.matchId!==g?.matchId||next.rollId!==g?.rollId
+    if(g?.matchId&&next.matchId!==g.matchId)archive(g)
+    writeJSON(file,next)
     g=next
+    if(update){
+      try{archive(g)}catch(e){console.error('Архив кубиков будет восстановлен из сохранения:',e)}
+    }
     wind()
     changed()
     automate()
@@ -223,6 +252,7 @@ export async function run({dir=path.join(base,'saves'),port=Number(process.env.P
       if(op==='online')connect()
       if(op==='offline')disconnect()
       if(op==='reset'){
+        archive(g)
         patiently(()=>fs.rmSync(file,{force:true}))
         clearTimeout(timer)
         g=null

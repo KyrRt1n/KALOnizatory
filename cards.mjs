@@ -23,13 +23,13 @@ export function cardAction(g,id,b){
     const use=b.use??[]
     check(Array.isArray(use)&&new Set(use).size===use.length&&use.every(i=>isResource(i)&&costs.card[i])&&use.length<=(p.finds||0),'Столько находок у тебя нет')
     const cost=costs.card.map((n,i)=>use.includes(i)?0:n)
-    check(covers(p.bag,cost),'Нужны камень, зерно и овцы')
+    check(covers(p.bag,cost),'Нужны камень, зерно и бараны')
     pay(p.bag,g.bank,cost)
     if(use.length)p.finds-=use.length
     const type=g.deck.pop()
     p.dev.push({type,bought:g.serial})
     if(type==='vp')p.vp++
-    log(g,id,p.name+' крутит гэмблу')
+    log(g,id,p.name+' гэмблит')
     return
   }
   // The client names the card by type, so a stale index can never play the wrong one.
