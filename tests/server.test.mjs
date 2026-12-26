@@ -191,8 +191,17 @@ test('five seconds for the roll, then the turn clock, and a pause stops both',as
   const code=invite(),a=await post(false,{op:'join',name:'Гость',invite:code}),guest={invite:code,key:a.key}
   await post(true,{op:'settings',name:'timer',value:30})
   let s=await post(true,{op:'start'})
-  const until=async(ok,label)=>{for(let k=0;k<400;k++){s=await post(true,{op:'poll'});if(ok(s))return;await new Promise(r=>setTimeout(r,10))}assert.fail(label)}
-  await until(s=>!s.game.setup,'setup runs out by itself')
+  const until=async(ok,label,timeout=4000)=>{
+    const deadline=Date.now()+timeout
+    do{
+      s=await post(true,{op:'poll'})
+      if(ok(s))return
+      await new Promise(r=>setTimeout(r,20))
+    }while(Date.now()<deadline)
+    assert.fail(label)
+  }
+  // Two rounds per player, with independent clocks for each house and road.
+  await until(s=>!s.game.setup,'setup runs out by itself',2*2*2*30*40+4000)
   await until(s=>s.game.mustRoll&&!s.game.moveRobber,'a roll is due')
   assert(s.left<=200,'only five seconds to roll: '+s.left)
   const {serial,rollId}=s.game

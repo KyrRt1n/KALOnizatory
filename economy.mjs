@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto'
-import {graph,names,rate,bankDeal,blocked,jungle,robberTiles} from './public/rules.mjs'
+import {graph,names,discardCount,rate,bankDeal,blocked,jungle,robberTiles} from './public/rules.mjs'
 import {check,log,pay,total,empty,covers,isCards,token} from './util.mjs'
 
 // {0:2} is two cards of resource 0. The client draws it as an icon.
@@ -16,7 +16,7 @@ export function roll(g,dice=[randomInt(1,7),randomInt(1,7)]){
   g.shortage=[]
   log(g,g.turn,g.players[g.turn].name+' выбрасывает '+sum)
   if(sum===7){
-    g.discards=g.players.map(p=>total(p.bag)>g.settings.hand?Math.floor(total(p.bag)/2):0)
+    g.discards=g.players.map(p=>discardCount(total(p.bag),g.settings.hand))
     g.moveRobber=!g.discards.some(Boolean)
     return
   }

@@ -1,4 +1,4 @@
-import {names,points,graph,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
+import {names,resourceOrder,discardCount,points,graph,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
 import {terrain,pieces,bounds,icon,sprite,colors,resourceColors} from './art.mjs'
 import {play,unlock,mute} from './sound.mjs'
 
@@ -39,10 +39,11 @@ const faces={knight:['Рыцарь','#14213d'],roads:['2 дороги','#8a5a2b'
 
 /* Small pieces of markup */
 const btn=(action,label,style='',disabled=false,extra='')=>`<button type="button" class="btn ${style}" data-do="${action}" ${disabled?'disabled':''} ${extra}>${label}</button>`
-const goods=list=>`<span class="goods">${list.map((n,i)=>n?`<span class="chip" ${res(i)} title="${names[i]}">${icon('r'+i,20)}${n}</span>`:'').join('')}</span>`
+const byResource=(list,draw)=>resourceOrder.map(i=>draw(list[i],i))
+const goods=list=>`<span class="goods">${byResource(list,(n,i)=>n?`<span class="chip" ${res(i)} title="${names[i]}">${icon('r'+i,20)}${n}</span>`:'').join('')}</span>`
 const price=(cost,bag)=>{
   const left=[...bag]
-  return `<span class="cost">${cost.flatMap((n,i)=>Array.from({length:n},()=>`<i class="${left[i]-->0?'':'miss'}" ${res(i)}>${icon('r'+i,14)}</i>`)).join('')}</span>`
+  return `<span class="cost">${resourceOrder.flatMap(i=>Array.from({length:cost[i]},()=>`<i class="${left[i]-->0?'':'miss'}" ${res(i)}>${icon('r'+i,14)}</i>`)).join('')}</span>`
 }
 const pipMap=[[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]]
 const face=n=>`<svg viewBox="0 0 88 88"><rect x="1" y="1" width="86" height="86" rx="12" fill="#fff" stroke="#c9d2df" stroke-width="2"/>${pipMap[n-1].map(i=>`<circle cx="${22+i%3*22}" cy="${22+Math.floor(i/3)*22}" r="8" fill="${n===1?'#d3202f':'#14213d'}"/>`).join('')}</svg>`
@@ -79,7 +80,7 @@ const myTurn=()=>playing()&&g.turn===me
 const settling=()=>g.discards?.some(Boolean)||g.moveRobber||g.victims?.length
 const free=()=>myTurn()&&!g.setup&&!g.mustRoll&&!settling()&&!g.freeRoads
 const forcedMode=()=>!myTurn()||g.discards?.some(Boolean)?null:g.setup?(g.setup.site===null?'house':'road'):g.moveRobber?'robber':g.freeRoads?'road':null
-const lacks=p=>[1,2,4].filter(i=>p.bag[i]<costs.card[i])
+const lacks=p=>[2,4,1].filter(i=>p.bag[i]<costs.card[i])
 const canMake=type=>free()&&(type==='card'?g.deck>0&&lacks(g.players[me]).length<=(g.players[me].finds||0):afford(g.players[me],costs[type])&&spots(g,me,type).length>0)
 
 /* Screens */
@@ -156,24 +157,27 @@ function lobby(){
 function playersView(){
   const row=(p,i)=>{
     const stat=(id,n,title,award)=>`<span title="${title}" class="${award?'award':''}">${icon(id,17)}${n}</span>`
+    const loss=discardCount(p.cards,g.settings.hand)
+    const handTitle=loss?'При выпадении семёрки сбросит '+count(loss,'карту','карты','карт'):'Карты ресурсов'
+    const handCount=loss?`${p.cards}<b class="loss">(−${loss})</b>`:p.cards
     const note=i===me?'ты':p.auto?'играет бот':p.bot?'бот':p.online?'':'нет связи'
     const help=state.host&&i&&!p.bot&&!p.online&&!p.auto&&playing()?btn('auto-'+i,'Отдать боту'):''
     return `<div class="player${playing()&&g.turn===i?' active':''}" ${paint(colors[i])}><span class="name">${esc(p.name)}</span><span class="score" title="Очки">${points(g,i)}</span><span class="note">${note}</span>
-      <span class="stats">${stat('hand',p.cards,'Карты ресурсов')}${stat('card',p.devs,'Гэмбла')}${stat('knight',p.knights,'Рыцари'+(g.army===i?', самая большая армия':''),g.army===i)}${stat('length',p.length,'Длина дороги'+(g.longest===i?', самая длинная':''),g.longest===i)}${g.settings.jungle?stat('find',p.finds||0,'Находки из джунглей'):''}${g.settings.harbor?stat('anchor',p.ports||0,'Очки гавани'+(g.harbor===i?', хозяин гавани':''),g.harbor===i):''}</span>${help}</div>`
+      <span class="stats">${stat('hand',handCount,handTitle)}${stat('card',p.devs,'Гэмбла')}${stat('knight',p.knights,'Рыцари'+(g.army===i?', самая большая армия':''),g.army===i)}${stat('length',p.length,'Длина дороги'+(g.longest===i?', самая длинная':''),g.longest===i)}${g.settings.jungle?stat('find',p.finds||0,'Находки из джунглей'):''}${g.settings.harbor?stat('anchor',p.ports||0,'Очки гавани'+(g.harbor===i?', хозяин гавани':''),g.harbor===i):''}</span>${help}</div>`
   }
   // My own block comes first, then everyone in turn order after me.
   const n=g.players.length,from=Math.max(me,0)
   return Array.from({length:n},(_,k)=>(from+k)%n).map(i=>row(g.players[i],i)).join('')
 }
-const bankView=()=>`<div class="bank"><header><h3>Банк</h3><span>Гэмблы: ${g.deck}</span></header><ul>${g.bank.map((n,i)=>{
+const bankView=()=>`<div class="bank"><header><h3>Банк</h3><span>Гэмблы: ${g.deck}</span></header><ul>${byResource(g.bank,(n,i)=>{
   const r=rate(g,me,i)
   return `<li title="${names[i]}: в банке ${n}, твой курс ${r} к 1"><span class="chip" ${res(i)}>${icon('r'+i,24)}${n}</span><span class="${r<4?'better':''}">${r}:1</span></li>`
 }).join('')}</ul></div>`
-const logView=()=>`<ol class="log">${g.log.toReversed().map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}>${esc(l.text).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${res(i)} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
+const logView=()=>`<ol class="log">${g.log.toReversed().map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}><svg class="log-dot" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5.25" stroke="white" stroke-width="1.5" fill="var(--color,#fff)"/></svg>${esc(l.text).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${res(i)} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
 
 function dockView(){
   const p=g.players[me],left=piecesLeft(g,me)
-  const hand=p.bag.map((n,i)=>`<div class="card${n?'':' none'}" ${res(i)} title="${names[i]}">${icon('r'+i,30)}<small>${names[i]}</small><span>${n}</span>${gains?.[i]?`<b class="gain">+${gains[i]}</b>`:''}</div>`).join('')
+  const hand=byResource(p.bag,(n,i)=>`<div class="card${n?'':' none'}" ${res(i)} title="${names[i]}">${icon('r'+i,30)}<small>${names[i]}</small><span>${n}</span>${gains?.[i]?`<b class="gain">+${gains[i]}</b>`:''}</div>`).join('')
   const kinds=[...new Set(p.dev.map(d=>d.type))]
   const dev=kinds.map(type=>{
     const all=p.dev.filter(d=>d.type===type)
@@ -228,7 +232,7 @@ function offersView(){
 /* Trade, discard and card choices share one resource picker */
 function picker(side,{have,cap,rates}={}){
   const values=tray[side]
-  return `<div class="pick">${values.map((n,i)=>{
+  return `<div class="pick">${byResource(values,(n,i)=>{
     const max=have?have[i]:cap?cap[i]:99
     const full=n>=max||tray.kind!=='monopoly'&&tray.limit&&total(values)>=tray.limit
     const under=rates?`<button class="rate" data-do="add-${side}-${i}-${rates[i]}" ${n+rates[i]>max?'disabled':''} title="Добавить ${rates[i]} для обмена с банком">${rates[i]}:1</button>`:`<span></span>`
@@ -316,6 +320,7 @@ function render(){
   $('#tray').hidden=!tray
   put('#pause',paused()?`<div><h2>Пауза</h2><p>${g.paused===me?'Её поставил ты':'Её поставил игрок '+esc(g.players[g.paused].name)}. Таймер и боты ждут. Продолжить может любой.</p>${btn('resume','Продолжить','main')}</div>`:'')
   $('#pause').hidden=!paused()
+  positionBuy()
   put('#result',resultView())
   $('#result').hidden=g?.phase!=='end'
   newest()
@@ -351,10 +356,10 @@ function openDialog(name){
   if(name==='settings')html=`<h2>Комната</h2>${links()}<p class="hint">Если друг потерял связь, пусть откроет ссылку и выберет своё имя. Партия сохраняется на этом ПК после каждого хода.</p>${g?.phase==='play'?`<div class="stack">${btn('tolobby','Вернуться в лобби')}</div>`:''}<p><button class="link bad" data-do="reset">Завершить партию и удалить её</button></p>`
   if(name==='buy'){
     const p=g.players[me],left=(p.finds||0)-cover.size
-    html=`<h2>Чем заплатить за гэмблу?</h2><p>Находка из джунглей заменяет любую карту. Осталось находок: ${left}.</p>${[1,2,4].map(i=>{
+    html=`<h2>Чем заплатить за гэмблу?</h2><p>Находка из джунглей заменяет любую карту. Осталось находок: ${left}.</p>${[2,4,1].map(i=>{
       const on=cover.has(i),have=p.bag[i]>0
       return `<div class="setting"><span class="chip pay" ${res(i)}>${icon('r'+i,24)}</span><div><b>${names[i]}</b><small>${have?'В руке: '+p.bag[i]:'В руке нет'}</small></div>${btn('cover-'+i,on?'Находка':'Карта',on?'main':'',on?!have:!left)}</div>`
-    }).join('')}<div class="foot">${btn('pay','Крутить гэмблу','main',!canMake('card')||[1,2,4].some(i=>!cover.has(i)&&!p.bag[i]))}</div>`
+    }).join('')}<div class="foot">${btn('pay','Крутить гэмблу','main',!canMake('card')||[2,4,1].some(i=>!cover.has(i)&&!p.bag[i]))}</div>`
   }
   if(name==='tolobby')html=`<h2>Остановить партию?</h2><p>Все вернутся в лобби на свои места. Настройки и карта останутся, а постройки и карты в руках пропадут.</p><div class="foot">${btn('dialog-off','Играть дальше')}${btn('stop','В лобби','dark')}</div>`
   if(name==='reset')html=`<h2>Удалить партию?</h2><p>Все игроки отключатся, вернуть её не получится.</p><div class="foot">${btn('dialog-off','Оставить')}${btn('confirm','Удалить партию','dark')}</div>`
@@ -586,6 +591,47 @@ function upload(){
   chooser.onchange=()=>readMap(chooser.files[0]).catch(()=>toast('Не получилось прочитать файл'))
   chooser.click()
 }
+// Keep the check above the card even when the phone dock scrolls.
+const buyCheck=document.createElement('button')
+buyCheck.id='buy-check'
+buyCheck.hidden=true
+buyCheck.title='Подтвердить покупку гэмблы'
+buyCheck.setAttribute('aria-label',buyCheck.title)
+buyCheck.innerHTML='<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6" fill="none" stroke="white" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/></svg>'
+document.body.append(buyCheck)
+const buyButton=()=>$('[data-do="buy"]')
+function cancelBuy(){
+  buyCheck.hidden=true
+  buyButton()?.setAttribute('aria-pressed','false')
+}
+function positionBuy(){
+  if(buyCheck.hidden)return
+  const button=buyButton()
+  if(!playing()||!button||button.disabled||!canMake('card')||tray||$('dialog').open)return cancelBuy()
+  const box=button.getBoundingClientRect()
+  if(box.top<48||box.top>=innerHeight)return cancelBuy()
+  button.setAttribute('aria-pressed','true')
+  buyCheck.style.left=box.left+box.width/2+'px'
+  buyCheck.style.top=box.top-6+'px'
+}
+buyCheck.onclick=()=>{
+  if(buyCheck.hidden)return
+  cancelBuy()
+  if(!canMake('card')||busy)return
+  if(g.players[me].finds){
+    cover=new Set(lacks(g.players[me]))
+    return openDialog('buy')
+  }
+  send('buy')
+}
+document.addEventListener('click',e=>{
+  if(!buyCheck.hidden&&!e.target.closest('#buy-check,[data-do="buy"]'))cancelBuy()
+},true)
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!buyCheck.hidden){cancelBuy();buyButton()?.focus()}
+})
+addEventListener('resize',positionBuy)
+$('#dock').addEventListener('scroll',positionBuy)
 async function perform(action,el){
   const [verb,a,b,c,d]=action.split('-')
   const enter=()=>{const name=$('#nick').value.trim();if(!name){$('#nick').focus();toast('Сначала напиши имя');return null}memory.set('name',name);return name}
@@ -604,7 +650,16 @@ async function perform(action,el){
   if(verb==='trade'){tray=tray?null:{kind:'trade',give:none(),want:none()};mode=null;return render()}
   if(verb==='fit')return fit()
   if(verb==='pause'||verb==='resume')return send('pause',{on:verb==='pause'})
-  if(verb==='buy'&&g.players[me].finds){cover=new Set(lacks(g.players[me]));return openDialog('buy')}
+  if(verb==='buy'){
+    if(!buyCheck.hidden)return cancelBuy()
+    if(!canMake('card')||busy)return
+    mode=null;chosen='';tray=null
+    render()
+    buyCheck.hidden=false
+    positionBuy()
+    if(el.matches(':focus-visible'))buyCheck.focus({preventScroll:true})
+    return
+  }
   if(verb==='cover'){cover.has(+a)?cover.delete(+a):cover.add(+a);return openDialog('buy')}
   if(verb==='pay'){$('dialog').close();return send('buy',{use:[...cover]})}
   if(verb==='sound'){silent=!silent;memory.set('silent',silent?'yes':'no');mute(silent);if(!silent)play('gain');return render()}
@@ -640,7 +695,7 @@ async function perform(action,el){
   if(verb==='dialog')return $('dialog').close()
   if(verb==='stop'){$('dialog').close();return send('again')}
   if(verb==='confirm'){$('dialog').close();return send('reset')}
-  if(['online','offline','bot','start','roll','end','buy','again','save'].includes(verb))return send(verb)
+  if(['online','offline','bot','start','roll','end','again','save'].includes(verb))return send(verb)
 }
 for(const event of ['pointerdown','keydown'])document.addEventListener(event,unlock,true)
 document.addEventListener('click',e=>{

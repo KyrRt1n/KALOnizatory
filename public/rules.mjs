@@ -2,6 +2,9 @@ import {geo,defaultPorts,radiusOf,WATER} from './geo.mjs'
 export {radiusOf}
 
 export const names=['Дерево','Камень','Зерно','Глина','Овцы']
+// Resource ids remain stable in saved games and network payloads.
+export const resourceOrder=[0,3,2,4,1]
+export const discardCount=(cards,limit)=>cards>limit?Math.floor(cards/2):0
 export const lands=['Лес','Горы','Поля','Холмы','Пастбище','Пустыня','Вода']
 // Above 12 points a full table can run out of sites and cards with nobody able to win.
 // hand: how many cards survive a seven, goal: points to win, timer: seconds per turn, 0 is off.
