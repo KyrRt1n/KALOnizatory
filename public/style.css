@@ -123,7 +123,7 @@ button.card:hover{filter:brightness(1.18)}
 #tray p{margin-top:6px;color:var(--mute)}
 .pick{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:8px}
 .pick .chip small{font-size:11px;font-weight:700}
-.pick .chip{width:100%;height:68px;font-size:22px;gap:2px;position:relative}
+.pick .chip{width:100%;height:80px;font-size:22px;line-height:1;gap:6px;position:relative}
 .pick .chip:disabled{background:var(--fog);color:#8a94a8}
 .pick .chip.zero{opacity:.62}
 .pick .chip.zero:hover:enabled{opacity:1}
@@ -261,7 +261,12 @@ dialog .bank{padding:14px 0 0}
   .cost i{width:14px;height:14px}.cost .icon{width:11px;height:11px}
   .act{flex:1 1 100%;justify-content:space-between}.act .pair{flex:1;flex-direction:row}.act .btn{min-height:48px;min-width:0;flex:1;padding:8px}
   #prompt{font-size:14px;padding:8px 12px}.offer{padding:8px}.offer .btn{padding:6px 10px;font-size:14px}#top{top:4px}[data-screen=play] #board{top:44px;height:calc(100% - 74px)}
-  #tray{padding:14px 12px;bottom:6px}#last{bottom:38px}#last svg{width:30px;height:30px}
+  #tray{padding:10px 12px;bottom:6px}#last{bottom:38px}
+  #tray h2{font-size:19px}#tray h3{margin-top:6px;font-size:15px}#tray p{font-size:13px;margin-top:2px}
+  .pick{margin-top:4px;gap:6px}.pick .chip{height:59px;font-size:18px;gap:3px}.pick .chip .icon{width:20px;height:20px}.pick .under{min-height:24px}.pick .minus{height:24px}
+  /* The buttons stay in sight while the rest scrolls. */
+  #tray .foot{position:sticky;bottom:-10px;margin:4px -12px -10px;padding:8px 12px 10px;background:var(--paper)}#tray .foot .btn{flex:1 1 0;padding:6px 2px;font-size:13px;min-height:42px;white-space:nowrap}
+  #tray h2+h3{margin-top:0}#last svg{width:30px;height:30px}
   .cube,.cube svg{width:64px;height:64px}
   [data-screen=home] #app,[data-screen=lobby] #app{grid-template:minmax(150px,32dvh) minmax(0,1fr) auto/minmax(0,1fr);grid-template-areas:"table" "lobby" "menu"}
   [data-screen=home] #lobby,[data-screen=lobby] #lobby{padding:22px 16px}.launch{margin:18px -16px -22px;padding:10px 16px;bottom:-22px}
