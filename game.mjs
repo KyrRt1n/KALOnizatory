@@ -6,15 +6,20 @@ import {roll,robberAction,trade,pruneOffers} from './economy.mjs'
 import {initCards,cardAction,refresh} from './cards.mjs'
 
 const botNames=['Мира','Мартин','Ян','Лада','Феликс','Кай','Рей']
-function player(name,bot=false){
+function checkedName(name,players=[],self){
   check(typeof name==='string'&&name.trim().length>0&&name.trim().length<=16&&!/[\x00-\x1F\u202A-\u202E\u2066-\u2069]/.test(name),'Нужно имя от 1 до 16 знаков')
-  return {name:name.trim(),bot,auto:false,key:token(),bag:empty(),dev:[],vp:0,knights:0,length:0,finds:0,ports:0}
+  const nick=name.trim()
+  check(!players.some(p=>p!==self&&p.name.toLowerCase()===nick.toLowerCase()),'Это имя уже занято')
+  return nick
+}
+function player(name,bot=false){
+  return {name,bot,auto:false,key:token(),bag:empty(),dev:[],vp:0,knights:0,length:0,finds:0,ports:0}
 }
 const fresh=()=>({
   phase:'lobby',log:[],turn:0,first:0,round:1,serial:0,setup:null,mustRoll:false,dice:[],rollId:0,rollHistory:[],matchId:null,rollCounts:Array(11).fill(0),yields:[],shortage:[],bank:empty(),deck:[],
   discards:[],moveRobber:false,victims:[],stolen:null,offers:[],played:false,freeRoads:0,army:null,longest:null,harbor:null,winner:null,paused:null
 })
-export const room=name=>({invite:token(),custom:false,shape:'land',settings:{...defaults},players:[player(name)],...defaultBoard(),...fresh()})
+export const room=name=>({invite:token(),custom:false,shape:'land',settings:{...defaults},players:[player(checkedName(name))],...defaultBoard(),...fresh()})
 
 // The usual size for this many players. Straits take room, so an archipelago starts one step larger.
 const usual=(g,shape)=>(g.players.length>4?3:2)+(shape==='isles'?1:0)
@@ -31,8 +36,7 @@ function fitBoard(g){
 export function join(g,name,bot=false){
   check(g.phase==='lobby','Партия уже началась')
   check(g.players.length<6,'Все шесть мест заняты')
-  const p=player(name,bot)
-  check(!g.players.some(a=>a.name.toLowerCase()===p.name.toLowerCase()),'Это имя уже занято')
+  const p=player(checkedName(name,g.players),bot)
   g.players.push(p)
   fitBoard(g)
   return p.key
@@ -138,6 +142,12 @@ function toLobby(g,id){
 
 export function act(g,id,b){
   check(g.players[id])
+  if(b.op==='rename'){
+    check(g.phase==='lobby','Сменить ник можно только в лобби')
+    const self=g.players[id]
+    self.name=checkedName(b.name,g.players,self)
+    return
+  }
   if(g.phase==='lobby')return lobby(g,id,b)
   if(b.op==='again')return toLobby(g,id)
   check(g.phase==='play','Партия закончена')

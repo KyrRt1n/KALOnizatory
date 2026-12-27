@@ -138,9 +138,14 @@ function settingsView(){
     return `<div class="setting"><div><b>${label}</b><small>${hint}</small></div>${state.host?step(down,'−','меньше'):''}<output>${value(key,n)}</output>${state.host?step(up,'+','больше'):''}</div>`
   }).join('')
 }
+let editingNick=false
+function ownSeat(name){
+  if(editingNick)return `<input id="new-nick" aria-label="Новый ник" maxlength="16" autocomplete="nickname" value="${esc(name)}"><button data-do="renamesave" aria-label="Сохранить ник">✓</button><button data-do="renamecancel" aria-label="Отмена">×</button>`
+  return `<button class="rename" data-do="rename" title="Сменить ник"><span>${esc(name)}</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M3 21l1-5L17 3q1-1 2 0l2 2q1 1 0 2L8 20zM14 6l4 4"/></svg></button><small>ты</small>`
+}
 function lobby(){
   const n=g.players.length,shape=g.shape||'land',own=g.custom==='file'
-  const seats=g.players.map((p,i)=>`<div class="seat" ${paint(colors[i])}><span>${esc(p.name)}</span><small>${i===me?'ты':p.bot?'бот':p.online?'подключён':'нет связи'}</small>${state.host&&i?`<button data-do="remove-${i}" aria-label="Убрать: ${esc(p.name)}">×</button>`:''}</div>`).join('')
+  const seats=g.players.map((p,i)=>`<div class="seat" ${paint(colors[i])}>${i===me?ownSeat(p.name):`<span>${esc(p.name)}</span><small>${p.bot?'бот':p.online?'подключён':'нет связи'}</small>`}${state.host&&i?`<button data-do="remove-${i}" aria-label="Убрать: ${esc(p.name)}">×</button>`:''}</div>`).join('')
   const maps=(state.maps||[]).map((file,i)=>{const name=file.replace(/\.kal$/i,'');return btn('open-'+i,esc(name),own&&(g.title===name)?'dark':'')}).join('')
   const map=state.host?`<div class="three">${Object.entries(shapes).map(([key,name])=>btn('map-'+key,name,!own&&shape===key?'dark':'')).join('')}</div>
     <p class="hint">${own?'Эти карты каждый раз собираются заново.':'Нажми ещё раз, чтобы перемешать. <button class="link" data-do="save">Сохранить эту карту</button>'}</p>
@@ -283,10 +288,16 @@ function render(){
   if(g?.phase!=='end')inspecting=false
   const screen=!g?'home':g.phase==='lobby'?'lobby':'play'
   document.body.dataset.screen=screen
+  if(screen!=='lobby')editingNick=false
+  const edit=editingNick&&$('#new-nick'),active=edit&&document.activeElement===edit
   const nick=$('#nick'),typed=nick?.value,focused=document.activeElement===nick&&nick
   if(screen!=='play'){
     if(put('#lobby',g?lobby():home())){
       if(typed!==undefined&&$('#nick')){$('#nick').value=typed;if(focused)$('#nick').focus()}
+      if(edit&&$('#new-nick')){
+        $('#new-nick').replaceWith(edit)
+        if(active)edit.focus({preventScroll:true})
+      }
       showDot()
     }
     if(g)showSize()
@@ -654,6 +665,29 @@ $('#dock').addEventListener('scroll',positionBuy)
 async function perform(action,el){
   const [verb,a,b,c,d]=action.split('-')
   const enter=()=>{const name=$('#nick').value.trim();if(!name){$('#nick').focus();toast('Сначала напиши имя');return null}memory.set('name',name);return name}
+  if(verb==='rename'||verb==='renamecancel'){
+    if(g?.phase!=='lobby')return
+    editingNick=verb==='rename'
+    render()
+    if(editingNick){$('#new-nick').focus();$('#new-nick').select()}
+    else $('.rename').focus()
+    return
+  }
+  if(verb==='renamesave'){
+    const input=$('#new-nick')
+    if(!editingNick||!input||busy)return
+    const name=input.value.trim()
+    input.readOnly=true
+    if(await send('rename',{name})){
+      memory.set('name',name)
+      editingNick=false
+      render()
+    }else{
+      input.readOnly=false
+      input.focus()
+    }
+    return
+  }
   if(verb==='create'||verb==='solo'){const name=enter();return name&&send('create',{name,solo:verb==='solo'})}
   if(verb==='join'){const name=enter();return name&&send('join',{name})}
   if(verb==='claim'||verb==='auto'||verb==='remove'||verb==='steal')return send(verb,{id:+a,...(verb==='remove'?{name:g.players[a].name}:{})})
@@ -734,6 +768,10 @@ document.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{
   const spot=e.target.closest?.('[data-spot]')
   if(spot&&(e.key==='Enter'||e.key===' ')){e.preventDefault();chooseSpot(spot.dataset.spot)}
+  if(e.target.id==='new-nick'&&!e.isComposing&&['Enter','Escape'].includes(e.key)){
+    e.preventDefault()
+    return perform(e.key==='Enter'?'renamesave':'renamecancel')
+  }
   if(e.target.id==='nick'&&e.key==='Enter')$('#lobby .main').click()
   if(e.key==='Escape'&&inspecting&&!$('dialog').open)return perform('results')
   if(e.key==='Escape'&&(mode||tray)&&!$('dialog').open&&tray?.kind!=='discard'){tray=null;mode=null;chosen='';if(g)render()}

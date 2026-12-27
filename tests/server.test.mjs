@@ -227,3 +227,21 @@ test('five seconds for the roll, then the turn clock, and a pause stops both',as
   await until(s=>s.game.rollId>rollId,'the dice roll by themselves')
   assert.equal(s.game.serial,serial)
 })
+
+test('В лобби каждый меняет только свой ник, после старта смена закрыта',async t=>{
+  const box=await table(t),{post}=box
+  await post(true,{op:'create',name:'Ведущий'})
+  const invite=box.invite()
+  const {key}=await post(false,{op:'join',name:'Гость',invite})
+  const rename=name=>({op:'rename',name,invite,key,id:0})
+  for(const name of ['   ',' ведущИЙ ','12345678901234567',null])await post(false,rename(name),400)
+  const guest=await post(false,rename('  Друг  '))
+  assert.deepEqual(guest.game.players.map(p=>p.name),['Ведущий','Друг'])
+  await post(true,{op:'rename',name:'ведущий'})
+  const started=await post(true,{op:'start'})
+  assert.deepEqual(started.game.players.map(p=>p.name),['ведущий','Друг'])
+  await post(false,rename('Новый'),400)
+  await post(true,{op:'rename',name:'Новый'},400)
+  await post(true,{op:'again'})
+  assert.equal((await post(false,rename('Новый'))).game.players[1].name,'Новый')
+})
