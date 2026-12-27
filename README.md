@@ -26,7 +26,7 @@
 
 ## Подсветка карт в Notepad++
 
-Закрой Notepad++, скопируй [KAL.xml](tools/notepad-plus-plus/KAL.xml) в `%APPDATA%\Notepad++\userDefineLangs\` и снова запусти редактор. Подсветка KAL включится автоматически при открытии карт `*.kal`.
+Закрой Notepad++, скопируй [KAL.xml](tools/notepad-plus-plus/KAL.xml) в `%APPDATA%\Notepad++\userDefineLangs\` и снова запусти редактор. Подсветка включится автоматически при открытии карт `*.kal`.
 
 ## Устройство
 
