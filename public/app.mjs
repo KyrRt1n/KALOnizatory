@@ -1,4 +1,4 @@
-import {rollCounts,names,resourceOrder,discardCount,points,graph,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
+import {myNumbers,rollCounts,names,resourceOrder,discardCount,points,graph,defaults,ranges,costs,afford,rate,bankDeal,defaultBoard,piecesLeft,spots,riverPath,shapes,sizes,capacity,radiusOf} from './rules.mjs'
 import {terrain,pieces,bounds,icon,sprite,colors,resourceColors} from './art.mjs'
 import {play,unlock,mute} from './sound.mjs'
 
@@ -108,8 +108,16 @@ const expansions=[
   ['jungle','Джунгли','Вместо пустыни. Выпало число джунглей, и соседи получают находки. Одна находка заменяет любую карту при покупке гэмблы'],
   ['river','Большая река','Течёт с гор через лес к золотому прииску. На берегах нельзя начинать, а каждая постройка у прииска даёт ещё 1 очко'],
   ['harbor','Хозяин гавани','Поселение в порту даёт 1 очко гавани, город 2. Кто первым наберёт 3, получает +2 победных очка, пока его не обгонят'],
-  ['friendly','Добрый грабитель','Не встаёт рядом с теми, у кого всего 2 очка']
+  ['friendly','Добрый грабитель','Защищает игроков с двумя или меньшим числом открытых очков'],
+  ['randomSpawn','Рандомный спавн','Первое поселение ставится случайно. Ты выбираешь обе дороги и место второго поселения']
 ]
+const expansionRules={
+  jungle:'Вместо пустыни появляются джунгли с числом. Когда оно выпадает, соседнее поселение приносит 1 находку, город — 2. Грабитель блокирует добычу. Каждая находка заменяет один ресурс при покупке гэмблы. За 3 находки можно оплатить её целиком. Находки нельзя обменять, украсть или сбросить на семёрке.',
+  river:'Река идёт по прямой от гор через лес к золотому прииску на месте пустыни. В обоих кругах расстановки нельзя ставить поселения у этих трёх участков. Потом строить можно. У прииска поселение стоит 2 победных очка, город — 3. Сам прииск ресурсов не даёт.',
+  harbor:'Поселение у порта даёт 1 портовое очко, город — 2. Первый, кто наберёт 3 портовых очка, получает титул и 2 победных очка. При равенстве титул остаётся у владельца. Чтобы забрать его, нужно выйти вперёд.',
+  friendly:'Грабителя нельзя поставить рядом с постройкой игрока, у которого не больше 2 открытых очков. Скрытые очки с карт не учитываются. Если защищены все доступные участки, ограничение снимается. Сброс на семёрке действует как обычно.',
+  randomSpawn:'В первом круге игра сама ставит каждому первое поселение в случайном разрешённом месте. От него ты прокладываешь дорогу. Во втором круге игроки ходят в обратном порядке и сами выбирают места для второго поселения и дороги. Стартовые ресурсы даёт только второе поселение.'
+}
 const expansionsView=()=>expansions.map(([key,label,hint])=>{
   const on=!!g.settings[key],stuck=key==='river'&&!on&&g.custom==='file'&&!riverPath(g.map)
   return `<div class="setting"><div><b>${label}</b><small>${stuck?'На этой карте реке негде течь. Выбери случайную':hint}</small></div>${state.host?`<button class="switch" role="switch" aria-checked="${on}" aria-label="${label}" data-do="set-${key}-${on?0:1}" ${stuck?'disabled':''}></button>`:`<output>${on?'есть':'нет'}</output>`}</div>`
@@ -179,6 +187,18 @@ const bankView=()=>`<div class="bank"><header><h3>Банк</h3><span>Гэмбл�
   const r=rate(g,me,i)
   return `<li title="${names[i]}: в банке ${n}, твой курс ${r} к 1"><span class="chip" ${res(i)}>${icon('r'+i,24)}${n}</span><span class="${r<4?'better':''}">${r}:1</span></li>`
 }).join('')}</ul></div>`
+function numbersView(){
+  const rows=myNumbers(g,me)
+  if(!rows.length)return ''
+  const tokens=rows.map(({sum,blocked,cards,finds,shortage})=>{
+    const items=byResource(cards,(n,i)=>n?`<span>${icon('r'+i,18)}${names[i]} ×${n}</span>`:'').join('')
+    const extra=finds?`<span>${icon('find',18)}Находки ×${finds}</span>`:''
+    const missing=shortage.length?'<span>В банке не хватает карт ('+shortage.map(i=>names[i]).join(', ')+')</span>':''
+    const detail=blocked?'Добычу блокирует грабитель':items+extra+missing
+    return `<button type="button" class="yield-token${blocked?' muted':''}${sum===6||sum===8?' hot':''}" data-do="yield-${sum}">${sum}<span class="yield-tip"><b>При выпадении ${sum}</b>${detail}</span></button>`
+  }).join('')
+  return '<section class="numbers"><h3>Мои числа</h3><div>'+tokens+'</div></section>'
+}
 const logView=()=>`<ol class="log">${g.log.toReversed().map(l=>`<li ${l.id>=0?paint(colors[l.id]):''}><svg class="log-dot" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5.25" stroke="white" stroke-width="1.5" fill="var(--color,#fff)"/></svg>${esc(l.text.replace(/ крутит гэмблу$/,' гэмблит')).replace(/\{([0-4]):(\d+)\}/g,(_,i,n)=>`<span class="mini" ${res(i)} title="${names[i]}">${icon('r'+i,14)}${n}</span>`)}</li>`).join('')}</ol>`
 
 function dockView(){
@@ -206,9 +226,9 @@ function promptView(){
     if(g.discards[me])return say('Выпало 7. Сбрось '+count(g.discards[me],'карту','карты','карт'),true)
     return say('Сбрасывают карты: '+g.players.filter((_,i)=>g.discards[i]).map(p=>esc(p.name)).join(', '))
   }
-  if(!myTurn())return say(g.setup?who+' выбирает место':g.moveRobber?who+' двигает грабителя':g.victims.length?who+' выбирает, кого обокрасть':g.mustRoll?who+' бросает кубики':'Ходит '+who)
+  if(!myTurn())return say(g.setup?who+(g.setup.site===null?' выбирает место':' ставит дорогу'):g.moveRobber?who+' двигает грабителя':g.victims.length?who+' выбирает, кого обокрасть':g.mustRoll?who+' бросает кубики':'Ходит '+who)
   const again=chosen?' Нажми ещё раз, чтобы подтвердить':''
-  if(g.setup)return say((g.setup.site===null?(g.setup.step<g.players.length?'Поставь первое поселение.':'Поставь второе поселение, оно даст ресурсы.'):'Теперь дорога от него.')+again,true)
+  if(g.setup)return say((g.setup.site===null?(g.setup.step<g.players.length?'Поставь первое поселение.':'Поставь второе поселение, оно даст ресурсы.'):g.settings.randomSpawn&&g.setup.step<g.players.length?'Первое поселение уже стоит. Поставь дорогу от него.':'Теперь дорога от него.')+again,true)
   if(g.moveRobber)return say('Выбери участок для грабителя.'+again,true)
   if(g.victims.length)return say('У кого украсть карту? '+g.victims.map(i=>btn('steal-'+i,esc(g.players[i].name),'who',false,paint(colors[i]))).join(''),true)
   if(g.freeRoads)return say('Бесплатных дорог: '+g.freeRoads+'. Выбери место.'+again,true)
@@ -319,7 +339,7 @@ function render(){
     else if(tray&&(tray.kind==='discard'||!trayAllowed()))tray=null
     put('#players',playersView())
     $('#players').style.setProperty('--cols',g.players.length>4?3:g.players.length)
-    put('#side',bankView()+logView())
+    put('#side',bankView()+numbersView()+logView())
     put('#dock',dockView())
     put('#last',g.phase==='play'?'<button type="button" data-do="stats" title="Статистика бросков" aria-label="Статистика бросков"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20V8" fill="none" stroke="currentColor" stroke-width="4"/></svg></button>'+g.dice.map(face).join(''):'')
     $('#last').title=(g.mustRoll?'Прошлый бросок: ':'Бросок: ')+total(g.dice)
@@ -378,10 +398,11 @@ function openDialog(name){
     <h3>Обмен</h3><p>Банк меняет 4 одинаковые карты на 1 любую. Поселение у порта улучшает курс до 3 к 1 или до 2 к 1 для ресурса на порту. С игроками можно договориться о любом обмене, но участвовать должен тот, чей ход.</p>
     <h3>Очки</h3><p>Поселение даёт 1 очко, город 2. Самая длинная дорога (от 5 участков подряд) и самая большая армия (от 3 рыцарей) дают по 2. Некоторые карты гэмблы дают 1 очко.</p>
     <h3>Гэмбла</h3><p>Покупаешь карту вслепую: рыцарь, две дороги, два ресурса, монополия или очко. За ход можно сыграть одну карту, и не в тот ход, когда она куплена.</p>
-    ${g?expansions.filter(([key])=>g.settings[key]).map(([,label,hint])=>`<h3>${label}</h3><p>${hint}.</p>`).join(''):''}
+    <h3>Дополнения</h3><p>Ведущий выбирает дополнения в лобби. Джунгли и Большую реку нельзя включить вместе.</p>
+    ${expansions.map(([key,label])=>`<p><b>${label}${g?.settings[key]?' · включено':''}</b><br>${expansionRules[key]}</p>`).join('')}
     <h3>Поле</h3><p>Колёсико приближает карту, зажатая мышь двигает её. На телефоне то же самое делают пальцами.</p>
     <h3>Значки у игроков</h3><ul class="legend"><li>${icon('hand',22)}карт ресурсов в руке</li><li>${icon('card',22)}карт гэмблы в руке</li><li>${icon('knight',22)}сыграно рыцарей</li><li>${icon('length',22)}длина самой длинной дороги</li></ul><p>Жёлтым отмечены самая большая армия и самая длинная дорога, каждая даёт 2 очка.</p>`
-  if(name==='info')html=`<h2>Стол</h2>${bankView()}${logView()}`
+  if(name==='info')html=`<h2>Стол</h2>${bankView()}${numbersView()}${logView()}`
   if(name==='settings')html=`<h2>Комната</h2>${links()}<p class="hint">Если друг потерял связь, пусть откроет ссылку и выберет своё имя. Партия сохраняется на этом ПК после каждого хода.</p>${g?.phase==='play'?`<div class="stack">${btn('tolobby','Вернуться в лобби')}</div>`:''}<p><button class="link bad" data-do="reset">Завершить партию и удалить её</button></p>`
   if(name==='buy'){
     const p=g.players[me],left=(p.finds||0)-cover.size
@@ -701,6 +722,7 @@ async function perform(action,el){
   }
   if(verb==='mode'){mode=a==='off'||mode===a?null:a;chosen='';tray=null;return render()}
   if(verb==='trade'){tray=tray?null:{kind:'trade',give:none(),want:none()};mode=null;return render()}
+  if(verb==='yield')return el.focus({preventScroll:true})
   if(verb==='stats')return openDialog('stats')
   if(verb==='inspect'||verb==='results'){
     inspecting=verb==='inspect'

@@ -160,7 +160,7 @@ test('settings are checked and visible to guests, maps are saved and opened from
   for(const [name,value] of [['goal',99],['hand','9'],['timer',61],['__proto__',7],['constructor',7]])await post(true,{op:'settings',name,value},400)
   let s=await post(true,{op:'save'})
   assert.deepEqual(s.maps,['Карта 1.kal'])
-  assert.deepEqual(s.game.settings,{hand:9,goal:12,timer:60,jungle:0,river:0,harbor:0,friendly:0})
+  assert.deepEqual(s.game.settings,{hand:9,goal:12,timer:60,jungle:0,river:0,harbor:0,friendly:0,randomSpawn:0})
   const map=s.game.map
   await post(true,{op:'random',shape:'isles',size:4})
   s=await post(true,{op:'open',file:'Карта 1.kal'})

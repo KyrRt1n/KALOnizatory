@@ -99,7 +99,7 @@ test('партия переживает сохранение после кажд
   finished(g)
 })
 
-for(const settings of [{jungle:1,harbor:1},{river:1,friendly:1},{river:1,harbor:1,friendly:1},{jungle:1,friendly:1}])test('дополнения '+Object.keys(settings).join(', ')+': партии доигрываются',()=>{
+for(const settings of [{randomSpawn:1,river:1},{jungle:1,harbor:1},{river:1,friendly:1},{river:1,harbor:1,friendly:1},{jungle:1,friendly:1}])test('дополнения '+Object.keys(settings).join(', ')+': партии доигрываются',()=>{
   for(let k=0;k<12;k++)play(botGame(2+k%5,settings),k%2)
 })
 

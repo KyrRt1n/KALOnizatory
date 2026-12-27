@@ -9,8 +9,8 @@ export const lands=['Лес','Горы','Поля','Холмы','Пастбищ�
 // Above 12 points a full table can run out of sites and cards with nobody able to win.
 // hand: how many cards survive a seven, goal: points to win, timer: seconds per turn, 0 is off.
 // The rest are expansions, 0 is off.
-export const defaults={hand:7,goal:10,timer:90,jungle:0,river:0,harbor:0,friendly:0}
-export const ranges={hand:[5,20],goal:[5,12],jungle:[0,1],river:[0,1],harbor:[0,1],friendly:[0,1],timer:[0,30,45,60,90,120,180,300]}
+export const defaults={hand:7,goal:10,timer:90,jungle:0,river:0,harbor:0,friendly:0,randomSpawn:0}
+export const ranges={hand:[5,20],goal:[5,12],jungle:[0,1],river:[0,1],harbor:[0,1],friendly:[0,1],randomSpawn:[0,1],timer:[0,30,45,60,90,120,180,300]}
 export const allowed=(key,n)=>Number.isInteger(n)&&(key==='timer'?ranges.timer.includes(n):key in defaults&&n>=ranges[key][0]&&n<=ranges[key][1])
 export const limits={road:15,house:5,city:4}
 export const costs={road:[1,0,0,1,0],house:[1,0,1,1,1],city:[0,3,2,0,0],card:[0,1,1,0,1]}
@@ -282,4 +282,43 @@ export function rollCounts(g){
     if(match&&entry.text===g.players[entry.id]?.name+match[0])counts[Number(match[1])-2]++
   }
   return counts
+}
+
+// Shared by the server and the personal forecast. Only public board data is needed.
+export function harvest(g,sum){
+  const yields=g.players.map(()=>[0,0,0,0,0]),finds=g.players.map(()=>0),shortage=[]
+  const {vertices}=graph(g.map),wild=jungle(g)
+  g.houses.forEach((h,v)=>{
+    if(!h)return
+    for(const tile of vertices[v].tiles){
+      if(tile===g.robber)continue
+      const t=g.map[tile],amount=h.city?2:1
+      if(tile===wild?.tile&&wild.number===sum)finds[h.owner]+=amount
+      if(t.type<5&&t.number===sum)yields[h.owner][t.type]+=amount
+    }
+  })
+  names.forEach((_,i)=>{
+    const claims=yields.filter(a=>a[i])
+    if(claims.reduce((n,a)=>n+a[i],0)<=g.bank[i])return
+    shortage.push(i)
+    claims.forEach(a=>{a[i]=claims.length===1?g.bank[i]:0})
+  })
+  return {yields,finds,shortage}
+}
+
+export function myNumbers(g,id){
+  const {vertices}=graph(g.map),wild=jungle(g),sources=new Map()
+  g.houses.forEach((h,v)=>{
+    if(h?.owner!==id)return
+    for(const tile of vertices[v].tiles){
+      const t=g.map[tile],sum=tile===wild?.tile?wild.number:t.type<5?t.number:null
+      if(!sum)continue
+      if(!sources.has(sum))sources.set(sum,new Set())
+      if(tile!==g.robber)sources.get(sum).add(t.type)
+    }
+  })
+  return [...sources].sort(([a],[b])=>a-b).map(([sum,types])=>{
+    const {yields,finds,shortage}=harvest(g,sum)
+    return {sum,blocked:!types.size,cards:yields[id],finds:finds[id],shortage:shortage.filter(i=>types.has(i))}
+  })
 }

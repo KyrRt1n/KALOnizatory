@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto'
-import {graph,names,rollCounts,discardCount,rate,bankDeal,blocked,jungle,robberTiles} from './public/rules.mjs'
+import {graph,names,rollCounts,discardCount,rate,bankDeal,blocked,harvest,robberTiles} from './public/rules.mjs'
 import {check,log,pay,total,empty,covers,isCards,token} from './util.mjs'
 
 // {0:2} is two cards of resource 0. The client draws it as an icon.
@@ -15,29 +15,17 @@ export function roll(g,dice=[randomInt(1,7),randomInt(1,7)]){
   g.rollCounts[sum-2]++
   g.rollId++
   ;(g.rollHistory??=[]).push({number:g.rollId,round:g.round,player:g.turn,dice:[...dice],sum})
-  g.yields=g.players.map(empty)
-  g.shortage=[]
   log(g,g.turn,g.players[g.turn].name+' выбрасывает '+sum)
   if(sum===7){
+    g.yields=g.players.map(empty)
+    g.shortage=[]
     g.discards=g.players.map(p=>discardCount(total(p.bag),g.settings.hand))
     g.moveRobber=!g.discards.some(Boolean)
     return
   }
-  const {vertices}=graph(g.map),wild=jungle(g),finds=g.players.map(()=>0)
-  g.houses.forEach((h,v)=>{
-    if(h)for(const tile of vertices[v].tiles){
-      const t=g.map[tile]
-      if(tile===wild?.tile&&tile!==g.robber&&wild.number===sum)finds[h.owner]+=h.city?2:1
-      if(tile!==g.robber&&t.type<5&&t.number===sum)g.yields[h.owner][t.type]+=h.city?2:1
-    }
-  })
-  names.forEach((_,i)=>{
-    const claims=g.yields.filter(a=>a[i])
-    if(total(claims.map(a=>a[i]))<=g.bank[i])return
-    // The bank is short: a single claimant takes what is left, several claimants get nothing.
-    g.shortage.push(i)
-    claims.forEach(a=>{a[i]=claims.length===1?g.bank[i]:0})
-  })
+  const {yields,finds,shortage}=harvest(g,sum)
+  g.yields=yields
+  g.shortage=shortage
   g.yields.forEach((cards,i)=>{
     pay(g.bank,g.players[i].bag,cards)
     if(total(cards))log(g,i,g.players[i].name+' получает '+list(cards))

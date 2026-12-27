@@ -64,6 +64,22 @@ body:not([data-moved]) #menu .fit{display:none}
 .bank li{text-align:center;font-weight:700;font-size:13px}
 .chip{background:var(--color);color:var(--on,#fff);border-radius:7px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:900}
 .bank .chip{height:52px;font-size:17px;line-height:1.1;margin-bottom:3px}
+.numbers{position:relative;border-radius:10px;padding:10px 12px;background:var(--paper)}
+.numbers>div{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.yield-token{width:30px;height:30px;padding:0;border-radius:50%;background:var(--fog);font-size:16px;font-weight:900}
+.yield-token.hot{color:var(--alert)}
+.yield-token.muted{color:var(--mute);text-decoration:line-through}
+.yield-token:is(:hover,:focus){background:var(--sun)}
+.yield-tip{display:none;position:absolute;z-index:4;top:calc(100% + 4px);left:0;right:0;background:var(--ink);color:white;padding:12px;border-radius:10px;gap:5px;text-align:left;font-size:14px;font-weight:500;pointer-events:none}
+.yield-tip b{color:var(--sun)}
+.yield-tip>span{display:flex;align-items:center;gap:6px}
+.yield-token:focus .yield-tip{display:grid}
+@media(hover:hover){
+ .numbers:has(.yield-token:hover) .yield-token:not(:hover) .yield-tip{display:none}
+ .yield-token:hover .yield-tip{display:grid}
+}
+dialog .numbers{padding:0 0 14px}
+@media(max-height:660px){#side{gap:6px;padding-block:6px}.numbers{padding-block:6px}.yield-token{width:26px;height:26px}}
 .bank .better{color:#0d7a3d;font-weight:900}
 .log{flex:1;min-height:0;overflow:auto;list-style:none;padding:12px;background:var(--deep);color:#fff;border-radius:10px;font-size:14px;line-height:1.35}
 .log li{padding-left:16px;position:relative;margin-bottom:7px}

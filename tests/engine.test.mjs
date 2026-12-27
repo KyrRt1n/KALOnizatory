@@ -6,7 +6,7 @@ import {roll} from '../economy.mjs'
 import {refresh} from '../cards.mjs'
 import {RuleError,total} from '../util.mjs'
 import {parseMap,writeMap,geo} from '../public/geo.mjs'
-import {names,points,graph,defaultBoard,islands,spots,rate,costs,piecesLeft,defaults,ranges,jungle,river,riverPath,capacity} from '../public/rules.mjs'
+import {myNumbers,names,points,graph,defaultBoard,islands,spots,rate,costs,piecesLeft,defaults,ranges,jungle,river,riverPath,capacity} from '../public/rules.mjs'
 import {botStep,botPending,botMove} from '../bots.mjs'
 
 // Expected values come from the printed Catan rules. Resources are looked up by name, not by position.
@@ -249,6 +249,27 @@ describe('расстановка',()=>{
 
 describe('кубики',()=>{
   const eight=8,wood=7
+  test('Мои числа объединяют участки, учитывают город и полную или частичную блокировку',()=>{
+    const g=midgame(3)
+    house(g,0,ring(g,wood).v[0],true)
+    house(g,0,ring(g,wood).v[2])
+    house(g,0,ring(g,17).v[0])
+    house(g,1,ring(g,wood).v[4])
+    const forecast=id=>myNumbers(view(g,id),id).filter(x=>x.sum===8)
+    assert.deepEqual(forecast(0).map(x=>x.cards),[cards({[W]:3,[B]:1})])
+    assert.deepEqual(forecast(2),[])
+    g.robber=wood
+    assert.equal(forecast(1)[0].blocked,true)
+    assert.equal(forecast(0)[0].blocked,false)
+    assert.deepEqual(forecast(0)[0].cards,cards({[B]:1}))
+    g.robber=desert
+    give(g,2,cards({[W]:18}))
+    const prediction=forecast(0)[0]
+    assert.deepEqual(prediction.shortage,[W])
+    g.mustRoll=true
+    roll(g,[4,4])
+    assert.deepEqual(prediction.cards,g.yields[0])
+  })
   test('поселение приносит одну карту, город две, грабитель не даёт ничего',()=>{
     const g=midgame(3)
     assert.deepEqual([g.map[wood].type,g.map[wood].number],[W,8])
@@ -1123,6 +1144,30 @@ const ready=(settings,n=3)=>{
   act(g,0,{op:'start'})
   return g
 }
+test('Рандомный спавн оставляет выбор дорог и второго поселения игроку',()=>{
+  let g=ready({randomSpawn:1,river:1})
+  const order=[]
+  for(let i=0;i<3;i++){
+    const {site}=g.setup
+    order.push(g.turn)
+    assert.equal(g.houses[site].owner,g.turn)
+    assert.equal(g.houses.filter(Boolean).length,i+1)
+    assert(!graph(g.map).vertices[site].tiles.some(t=>river(g).includes(t)))
+    assert.equal(total(g.players[g.turn].bag),0)
+    g=JSON.parse(JSON.stringify(g))
+    go(g,g.turn,{op:'build',kind:'edge',index:spots(g,g.turn,'road')[0]})
+  }
+  for(const id of order.reverse()){
+    assert.equal(g.turn,id)
+    assert.equal(g.setup.site,null)
+    const index=spots(g,id,'house')[0]
+    go(g,id,{op:'build',kind:'vertex',index})
+    assert.equal(total(g.players[id].bag),graph(g.map).vertices[index].tiles.filter(t=>g.map[t].type<5).length)
+    go(g,id,{op:'build',kind:'edge',index:spots(g,id,'road')[0]})
+  }
+  assert.equal(g.setup,null)
+  assert.equal(g.turn,g.first)
+})
 const settled=g=>{while(g.setup)act(g,g.turn,{op:'build',kind:g.setup.site===null?'vertex':'edge',index:spots(g,g.turn,g.setup.site===null?'house':'road')[0]})}
 test('джунгли: находки по числу, грабитель их закрывает, ими платят за гэмблу',()=>{
   const g=ready({jungle:1}),{tile,number}=jungle(g),{vertices}=graph(g.map)
@@ -1133,7 +1178,9 @@ test('джунгли: находки по числу, грабитель их з
   const [a,b]=vertices.flatMap((v,i)=>v.tiles.includes(tile)?[i]:[]).filter((_,i)=>i===0||i===2)
   g.houses[a]={owner:0,city:false};g.houses[b]={owner:1,city:true}
   const dice=[Math.max(1,number-6),number-Math.max(1,number-6)]
-  g.robber=tile;roll(g,dice)
+  g.robber=tile
+  assert.equal(myNumbers(g,1).find(x=>x.sum===number).finds,0)
+  roll(g,dice)
   assert.deepEqual(g.players.map(p=>p.finds),[0,0,0])
   g.robber=(tile+1)%19;g.mustRoll=true;roll(g,dice)
   assert.deepEqual(g.players.map(p=>p.finds),[1,2,0])

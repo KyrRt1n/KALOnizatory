@@ -49,6 +49,12 @@ function start(g){
   g.turn=g.first
   initCards(g)
   log(g,-1,'Первым ходит '+g.players[g.turn].name)
+  spawnFirst(g)
+}
+function spawnFirst(g){
+  if(!g.settings.randomSpawn||g.setup.step>=g.players.length)return
+  const sites=spots(g,g.turn,'house')
+  place(g,g.turn,{op:'build',kind:'vertex',index:sites[randomInt(sites.length)]})
 }
 function beginTurn(g){
   Object.assign(g,{mustRoll:true,played:false,offers:[]})
@@ -81,7 +87,10 @@ function place(g,id,b){
     g.setup=null
     g.turn=g.first
     beginTurn(g)
-  }else g.turn=(g.first+(s.step<n?s.step:2*n-1-s.step))%n
+  }else{
+    g.turn=(g.first+(s.step<n?s.step:2*n-1-s.step))%n
+    spawnFirst(g)
+  }
 }
 function construct(g,id,b){
   const p=g.players[id],plan=build(g,id,b.kind,b.index)
